@@ -1,0 +1,149 @@
+<!-- Render the signed-in portfolio dashboard with sample data. -->
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
+    <script src="{% static 'portfolio/dashboard.js' %}" defer></script>
+
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Portfolio overview</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}">
+</head>
+<body>
+    <header class="site-header">
+        <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
+        <nav aria-label="Dashboard sections">
+            <a href="#overview">Overview</a>
+            <a href="#trades">Trades</a>
+            <a href="#connections">Connections</a>
+        </nav>
+        <form method="post" action="{% url 'account_logout' %}">
+            {% csrf_token %}
+            <button type="submit">Sign out</button>
+        </form>
+    </header>
+
+    <main id="overview" class="dashboard">
+        <div class="section-heading">
+            <div>
+                <h1>Portfolio overview</h1>
+                <p class="muted">Sample data</p>
+            </div>
+                <form id="plaid-link-form"
+                    data-link-token-url="{% url 'plaid_link_token' %}"
+                    data-exchange-url="{% url 'plaid_exchange' %}">
+                    {% csrf_token %}
+                    <button class="primary" type="submit">+ Connect brokerage</button>
+                    <p id="plaid-link-status" role="status" aria-live="polite"></p>
+                </form>
+        </div>
+
+        <section class="panel filters" aria-label="Portfolio filters">
+            <label>
+                Account
+                <select disabled>
+                    <option>All accounts</option>
+                    <option>Schwab</option>
+                    <option>Robinhood</option>
+                </select>
+            </label>
+            <div class="button-group" role="group" aria-label="Date range shortcuts">
+                <button type="button" data-range="1W" aria-pressed="false">1W</button>
+                <button type="button" data-range="1M" aria-pressed="false">1M</button>
+                <button type="button" data-range="1Y" aria-pressed="true">1Y</button>
+                <button type="button" data-range="3Y" aria-pressed="false">3Y</button>
+                <button type="button" data-range="5Y" aria-pressed="false">5Y</button>
+            </div>
+            <label for="start-date">Start date
+                <input id="start-date" type="date" value="2025-12-05">
+            </label>
+            <label for="end-date">End date
+                <input id="end-date" type="date" value="2026-12-04">
+            </label>
+        </section>
+
+        <dl class="panel metrics summary">
+            <div><dt>Total equity</dt><dd>$128,450.32</dd></div>
+            <div><dt>Daily P&amp;L</dt><dd class="gain">+$742.18</dd></div>
+            <div><dt>Period return</dt><dd class="gain">+12.8%</dd></div>
+        </dl>
+
+        <div class="overview-grid">
+            <section class="panel chart-panel">
+                <div class="section-heading">
+                    <h2>Equity curve</h2>
+                    <div class="button-group" role="group" aria-label="Chart series">
+                        <button type="button" data-series="equity" aria-pressed="true">
+                            Account value
+                        </button>
+                        <button type="button" data-series="returns" aria-pressed="false">
+                            Adjusted return
+                        </button>
+                    </div>
+                </div>
+                <canvas id="equity-chart" role="img" aria-label="Sample account value over time">
+                    Sample portfolio performance chart.
+                </canvas>
+            </section>
+
+            <section id="connections" class="panel accounts">
+                <h2>Connected accounts</h2>
+
+                {% for connection in broker_connections %}
+                    <h3>{{ connection.institution_name }}</h3>
+
+                    {% for account in connection.accounts.all %}
+                        <div class="account">
+                            <strong>{{ account.name }}</strong>
+                            {% if account.mask %}<span>••{{ account.mask }}</span>{% endif %}
+                        </div>
+                    {% empty %}
+                        <p class="muted">Connection saved. Account details are pending.</p>
+                    {% endfor %}
+                {% empty %}
+                    <p class="muted">Connect a brokerage to see your accounts here.</p>
+                {% endfor %}
+            </section>
+        </div>
+
+        <dl class="panel metrics risk">
+            <div><dt>Sharpe ratio</dt><dd>1.24</dd></div>
+            <div><dt>Portfolio beta</dt><dd>0.92</dd></div>
+            <div><dt>Max drawdown</dt><dd>−8.4%</dd></div>
+            <div><dt>Calmar ratio</dt><dd>1.52</dd></div>
+        </dl>
+
+        <section id="trades" class="panel trades">
+            <h2>Recent trades</h2>
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr>
+                            <th scope="col">Date</th>
+                            <th scope="col">Symbol</th>
+                            <th scope="col">Action</th>
+                            <th scope="col">Quantity</th>
+                            <th scope="col">Price</th>
+                            <th scope="col">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>Dec 4, 2026</td><td>AAPL</td>
+                            <td class="gain">Buy</td><td>50</td>
+                            <td>$203.17</td><td>$10,158.50</td>
+                        </tr>
+                        <tr>
+                            <td>Dec 3, 2026</td><td>MSFT</td>
+                            <td class="loss">Sell</td><td>25</td>
+                            <td>$512.40</td><td>$12,810.00</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</body>
+</html>
