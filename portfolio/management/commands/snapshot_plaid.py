@@ -1,0 +1,173 @@
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
+
+from cryptography.fernet import InvalidToken
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from django.utils import timezone
+
+from portfolio.integrations import plaid
+from portfolio.models import (
+    AccountValuation,
+    BrokerageAccount,
+    BrokerConnection,
+    HoldingSnapshot,
+    Security,
+)
+
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def decimal_value(value):
+    amount = Decimal(str(value))
+    if not amount.is_finite():
+        raise ValueError("Non-finite amount")
+    return amount
+
+
+@transaction.atomic
+def save_snapshots(connection_id, payload, observed_at):
+    """Store an account valuation and its holdings together."""
+    connection = BrokerConnection.objects.select_for_update().get(
+        pk=connection_id
+    )
+    if connection.status != BrokerConnection.Status.ACTIVE:
+        return 0
+
+    valuation_date = observed_at.astimezone(NEW_YORK).date()
+    securities = {row["security_id"]: row for row in payload["securities"]}
+    holdings_by_account = defaultdict(list)
+    for holding in payload["holdings"]:
+        holdings_by_account[holding["account_id"]].append(holding)
+
+    saved = 0
+    for row in payload["accounts"]:
+        if row["type"] != "investment":
+            continue
+
+        balances = row["balances"]
+        currency = balances.get("iso_currency_code")
+        current = balances.get("current")
+        if current is None or not currency:
+            raise ValueError("Investment account has no balance or ISO currency")
+
+        account, _ = BrokerageAccount.objects.update_or_create(
+            connection=connection,
+            provider_account_id=row["account_id"],
+            defaults={
+                "name": row["name"],
+                "mask": row.get("mask") or "",
+                "currency": currency,
+                "is_active": True,
+            },
+        )
+
+        existing = AccountValuation.objects.filter(
+            account=account,
+            valuation_date=valuation_date,
+        ).first()
+        if existing and (
+            existing.status == AccountValuation.Status.CONFIRMED
+            or existing.observed_at >= observed_at
+        ):
+            continue
+
+        valuation, _ = AccountValuation.objects.update_or_create(
+            account=account,
+            valuation_date=valuation_date,
+            defaults={
+                "observed_at": observed_at,
+                "net_equity": decimal_value(current),
+                "cash_value": None,
+                "net_external_flow": None,
+                "status": AccountValuation.Status.PROVISIONAL,
+            },
+        )
+
+        snapshots = []
+        for holding in holdings_by_account[row["account_id"]]:
+            security_data = securities[holding["security_id"]]
+            security, _ = Security.objects.update_or_create(
+                provider=BrokerConnection.Provider.PLAID,
+                provider_security_id=security_data["security_id"],
+                defaults={
+                    "ticker": security_data.get("ticker_symbol") or "",
+                    "name": (
+                        security_data.get("name")
+                        or security_data.get("ticker_symbol")
+                        or security_data["security_id"]
+                    ),
+                    "asset_type": security_data.get("type") or "",
+                    "sector": security_data.get("sector") or "",
+                    "industry": security_data.get("industry") or "",
+                    "currency": (
+                        holding.get("iso_currency_code")
+                        or security_data.get("iso_currency_code")
+                        or currency
+                    ),
+                },
+            )
+
+            price = holding.get("institution_price")
+            price_date = holding.get("institution_price_as_of")
+            snapshots.append(
+                HoldingSnapshot(
+                    valuation=valuation,
+                    security=security,
+                    quantity=decimal_value(holding["quantity"]),
+                    unit_price=decimal_value(price) if price is not None else None,
+                    price_as_of=date.fromisoformat(price_date) if price_date else None,
+                    market_value=decimal_value(holding["institution_value"]),
+                )
+            )
+
+        # Replace the full set so a retry removes positions sold since the last fetch.
+        valuation.holdings.all().delete()
+        HoldingSnapshot.objects.bulk_create(snapshots)
+        saved += 1
+
+    return saved
+
+
+class Command(BaseCommand):
+    help = "Record daily valuations and holdings for active Plaid connections."
+
+    def handle(self, *args, **options):
+        connections = BrokerConnection.objects.filter(
+            provider=BrokerConnection.Provider.PLAID,
+            status=BrokerConnection.Status.ACTIVE,
+            owner__isnull=False,
+        ).only("encrypted_access_token")
+
+        try:
+            cipher = plaid.token_cipher()
+        except plaid.PlaidError as exc:
+            raise CommandError(str(exc)) from exc
+
+        saved = 0
+        failed = 0
+        for connection in connections.iterator():
+            try:
+                access_token = cipher.decrypt(
+                    connection.encrypted_access_token.encode()
+                ).decode()
+                payload = plaid.fetch_holdings(access_token)
+                saved += save_snapshots(connection.pk, payload, timezone.now())
+            except (
+                plaid.PlaidError,
+                InvalidToken,
+                InvalidOperation,
+                KeyError,
+                TypeError,
+                ValueError,
+            ) as exc:
+                failed += 1
+                self.stderr.write(
+                    f"Connection {connection.pk} failed ({type(exc).__name__})."
+                )
+
+        self.stdout.write(f"Saved {saved} account snapshot(s).")
+        if failed:
+            raise CommandError(f"{failed} Plaid connection(s) failed.")

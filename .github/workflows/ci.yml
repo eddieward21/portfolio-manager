@@ -23,5 +23,5 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Run Plaid and Google OAuth tests
+      - name: Run Plaid, Google OAuth, and Account Snapshot tests
         run: python manage.py test portfolio.tests --verbosity 2

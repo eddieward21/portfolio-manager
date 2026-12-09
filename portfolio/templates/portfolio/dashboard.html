@@ -1,5 +1,5 @@
 <!-- Render the signed-in portfolio dashboard with sample data. -->
-{% load static %}
+{% load static tz %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -65,11 +65,38 @@
         </section>
 
         <dl class="panel metrics summary">
-            <div><dt>Total equity</dt><dd>$128,450.32</dd></div>
+            
+            <div>
+    <dt>Total equity</dt>
+    <dd>
+        {% for currency, amount in equity_by_currency.items %}
+            {% if currency == "USD" %}
+                ${{ amount|floatformat:"2g" }}
+            {% else %}
+                {{ amount|floatformat:"2g" }} {{ currency }}
+            {% endif %}
+            {% if not forloop.last %}<br>{% endif %}
+        {% empty %}
+            Unavailable
+        {% endfor %}
+
+        <br>
+        <small>
+            {% if last_snapshot_at %}
+                Last snapshot:
+                {% timezone "America/New_York" %}
+                    {{ last_snapshot_at|date:"M j, Y, g:i A T" }}
+                {% endtimezone %}
+            {% else %}
+                No snapshot recorded yet
+            {% endif %}
+        </small>
+    </dd>
+</div>
+
             <div><dt>Daily P&amp;L</dt><dd class="gain">+$742.18</dd></div>
             <div><dt>Period return</dt><dd class="gain">+12.8%</dd></div>
         </dl>
-
         <div class="overview-grid">
             <section class="panel chart-panel">
                 <div class="section-heading">
@@ -107,6 +134,31 @@
                 {% endfor %}
             </section>
         </div>
+
+        <section class="panel">
+    <h2>Equity holdings by sector</h2>
+    {% if latest_snapshot_date %}
+        <p>Based on holdings captured {{ latest_snapshot_date|date:"M j, Y" }}.</p>
+    {% endif %}
+    <table>
+        <thead>
+            <tr>
+                <th scope="col">Sector</th>
+                <th scope="col">Market value</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in sector_rows %}
+                <tr>
+                    <td>{{ row.security__sector|default:"Unclassified" }}</td>
+                    <td>{{ row.market_value|floatformat:"2g" }} {{ row.security__currency }}</td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="2">No equity holdings in the latest snapshot.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
 
         <dl class="panel metrics risk">
             <div><dt>Sharpe ratio</dt><dd>1.24</dd></div>

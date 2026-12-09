@@ -77,6 +77,8 @@ def fetch_institution_name(institution_id):
     )
     return result["institution"]["name"]
 
+def fetch_holdings(access_token):
+    return _post("/investments/holdings/get", access_token=access_token)
 
 def token_cipher():
     try:

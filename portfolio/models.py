@@ -78,7 +78,9 @@ class Security(models.Model):
     name = models.CharField(max_length=255)
     asset_type = models.CharField(max_length=32, blank=True)
     currency = models.CharField(max_length=3, default="USD")
-
+    sector = models.CharField(max_length=255, blank=True, default="")
+    industry = models.CharField(max_length=255, blank=True, default="")
+    
     class Meta:
         constraints = [
             models.UniqueConstraint(
