@@ -1,0 +1,131 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bonds</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}">
+    <script src="{% static 'portfolio/bonds_chart.js' %}?v=curve-models" defer></script>
+    <link rel="stylesheet" href="{% static 'portfolio/market_overview.css' %}?v=bonds">
+    <link rel="stylesheet" href="{% static 'portfolio/live_bonds.css' %}?v=history-fallback">
+    <script src="{% static 'portfolio/live_bonds.js' %}?v=bond-tiles" defer></script>
+</head>
+<body>
+    <header class="site-header">
+        <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
+        <nav aria-label="Pages">
+            <a href="{% url 'dashboard' %}">Overview</a>
+            <a href="{% url 'equity' %}">Equity</a>
+            <a href="{% url 'bonds' %}" aria-current="page">Bonds</a>
+        </nav>
+        <form method="post" action="{% url 'account_logout' %}">
+            {% csrf_token %}
+            <button type="submit">Sign out</button>
+        </form>
+    </header>
+    <main class="dashboard">
+        <h1>Bonds</h1>
+        <div id="live-bonds" data-url="{% url 'bonds_live_data' %}">
+            <section class="panel market-overview" aria-label="Fixed income market overview">
+                {% for label in bond_tiles %}
+                    <div class="market-index" data-bond-tile>
+                        <div><span class="market-label">{{ label }}</span><strong data-level>—</strong></div>
+                        <div class="market-move"><strong data-change>—</strong><small data-source>Loading…</small></div>
+                    </div>
+                {% endfor %}
+                <div class="market-footer">IBKR benchmark yields · Changes vs. previous close · SOFR vs. previous fixing</div>
+            </section>
+            <section class="panel">
+                <h2>Live Treasury term structure</h2>
+                <p data-live-status role="status">Connecting to IB Gateway…</p>
+                <div class="live-bond-controls" role="group" aria-label="Yield series">
+                    <label><input type="checkbox" data-series="spot_pct" checked> Spot yield</label>
+                    <label><input type="checkbox" data-series="par_pct" checked> Par yield</label>
+                    <label><input type="checkbox" data-series="forward_1y_pct" checked> 1Y forward</label>
+                    <label><input type="checkbox" data-series="historical" checked> Spot 1 year ago</label>
+                </div>
+                <canvas data-live-curve role="img" aria-label="Intraday Treasury yields by maturity" hidden></canvas>
+                <p class="live-bond-note" data-history-date hidden></p>
+                <div class="live-tenors" data-tenor-yields></div>
+            </section>
+
+            <section class="panel">
+                <h2>Fixed-income watchlist</h2>
+                <div class="live-bond-controls">
+                    <label>Search <input type="search" data-security-search placeholder="CUSIP or security"></label>
+                    <label>Asset class
+                        <select data-security-filter>
+                            <option value="">All</option>
+                            <option value="UST">U.S. Treasury</option>
+                            <option value="IG_CORP">Investment-grade corporate</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="table-scroll" tabindex="0" role="region" aria-label="Fixed-income quotes">
+                    <table class="live-bond-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Security / CUSIP</th><th scope="col">Rating</th>
+                                <th scope="col">Coupon</th><th scope="col">Maturity</th>
+                                <th scope="col">Bid / ask price</th><th scope="col">Bid / ask YTM</th>
+                                <th scope="col">Z-spread</th><th scope="col">Mod. duration</th>
+                                <th scope="col">Convexity</th><th scope="col">DV01 / $1M</th>
+                                <th scope="col">Quote status</th>
+                            </tr>
+                        </thead>
+                        <tbody data-live-watchlist></tbody>
+                    </table>
+                </div>
+                <p data-watchlist-empty>Waiting for quotes…</p>
+                <p class="live-bond-note" data-selected-bond hidden></p>
+            </section>
+        </div>
+        <section class="panel">
+            <h2>U.S. Treasury yield curve</h2>
+            {% if yield_curve %}
+                <p>As of {{ yield_curve.date|date:"M j, Y" }}</p>
+                <div id="treasury-model-controls" data-url="{% url 'treasury_curve_model' %}"
+                     data-as-of="{{ yield_curve.date|date:'Y-m-d' }}">
+                    <div role="group" aria-label="Yield curve model">
+                        <button type="button" data-model="treasury" aria-pressed="true">Treasury</button>
+                        <button type="button" data-model="vasicek" aria-pressed="false">Vasicek</button>
+                        <button type="button" data-model="cir" aria-pressed="false">CIR</button>
+                        <button type="button" data-model="hull-white" aria-pressed="false">Hull–White</button>
+                        <button type="button" data-model="hjm" aria-pressed="false">HJM</button>
+                        <button type="button" data-model="nelson-siegel" aria-pressed="false">Nelson–Siegel</button>
+                    </div>
+                    <label id="treasury-horizon-control" hidden>
+                        Scenario horizon
+                        <select id="treasury-horizon">
+                            <option value="3">3 months</option>
+                            <option value="6">6 months</option>
+                            <option value="12" selected>1 year</option>
+                            <option value="24">2 years</option>
+                        </select>
+                    </label>
+                    <p id="treasury-model-status" role="status"></p>
+                    <p id="treasury-model-assumptions" hidden></p>
+                </div>
+                <canvas id="treasury-curve" role="img"
+                        aria-label="U.S. Treasury par yields by maturity"
+                        style="display: block; width: 100%; height: 320px;"></canvas>
+                {{ yield_curve.points|json_script:"treasury-curve-data" }}
+                <details>
+                    <summary>View yields by maturity</summary>
+                    <table>
+                        <thead><tr><th scope="col">Maturity</th><th scope="col">Treasury yield</th><th id="treasury-model-heading" scope="col" hidden></th></tr></thead>
+                        <tbody>
+                            {% for point in yield_curve.points %}
+                                <tr><th scope="row">{{ point.label }}</th><td>{{ point.yield|floatformat:2 }}%</td><td data-model-yield="{{ point.months|stringformat:"s" }}" hidden></td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </details>
+            {% else %}
+                <p>Treasury yields are temporarily unavailable.</p>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>

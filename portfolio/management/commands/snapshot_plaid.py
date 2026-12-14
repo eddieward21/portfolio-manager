@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -28,7 +28,7 @@ def decimal_value(value):
 
 
 @transaction.atomic
-def save_snapshots(connection_id, payload, observed_at):
+def save_snapshots(connection_id, payload, observed_at, *, midnight_date=None, market_close_date=None):
     """Store an account valuation and its holdings together."""
     connection = BrokerConnection.objects.select_for_update().get(
         pk=connection_id
@@ -36,7 +36,7 @@ def save_snapshots(connection_id, payload, observed_at):
     if connection.status != BrokerConnection.Status.ACTIVE:
         return 0
 
-    valuation_date = observed_at.astimezone(NEW_YORK).date()
+    valuation_date = market_close_date or midnight_date or observed_at.astimezone(NEW_YORK).date()
     securities = {row["security_id"]: row for row in payload["securities"]}
     holdings_by_account = defaultdict(list)
     for holding in payload["holdings"]:
@@ -70,6 +70,8 @@ def save_snapshots(connection_id, payload, observed_at):
         ).first()
         if existing and (
             existing.status == AccountValuation.Status.CONFIRMED
+            or existing.is_close_snapshot
+            or (existing.is_midnight_snapshot and market_close_date is None)
             or existing.observed_at >= observed_at
         ):
             continue
@@ -79,9 +81,13 @@ def save_snapshots(connection_id, payload, observed_at):
             valuation_date=valuation_date,
             defaults={
                 "observed_at": observed_at,
+                "market_session": market_close_date,
+                "is_close_snapshot": market_close_date is not None,
+                "is_midnight_snapshot": midnight_date is not None,
                 "net_equity": decimal_value(current),
                 "cash_value": None,
                 "net_external_flow": None,
+                "plaid_flow_reconciled": False,
                 "status": AccountValuation.Status.PROVISIONAL,
             },
         )
@@ -134,7 +140,17 @@ def save_snapshots(connection_id, payload, observed_at):
 class Command(BaseCommand):
     help = "Record daily valuations and holdings for active Plaid connections."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--midnight", action="store_true",
+            help="Record the previous New York calendar day.",
+        )
+
     def handle(self, *args, **options):
+        midnight_date = None
+        if options["midnight"]:
+            midnight_date = timezone.localdate(timezone=NEW_YORK) - timedelta(days=1)
+
         connections = BrokerConnection.objects.filter(
             provider=BrokerConnection.Provider.PLAID,
             status=BrokerConnection.Status.ACTIVE,
@@ -154,7 +170,9 @@ class Command(BaseCommand):
                     connection.encrypted_access_token.encode()
                 ).decode()
                 payload = plaid.fetch_holdings(access_token)
-                saved += save_snapshots(connection.pk, payload, timezone.now())
+                saved += save_snapshots(
+                    connection.pk, payload, timezone.now(), midnight_date=midnight_date,
+                )
             except (
                 plaid.PlaidError,
                 InvalidToken,

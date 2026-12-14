@@ -17,12 +17,46 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
-from portfolio.views import dashboard, plaid_exchange, plaid_link_token     
+from portfolio.views import (
+    bonds,
+    bonds_live_data,
+    dashboard,
+    equity,
+    equity_live_data,
+    equity_market_overview,
+    news,
+    news_company_data,
+    plaid_exchange,
+    plaid_link_token,
+    remove_research_company,
+    research,
+    research_company_data,
+    research_price_history,
+    research_search,
+    treasury_curve_model,
+)
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path("accounts/", include("allauth.urls")),
     path("dashboard/", dashboard, name="dashboard"),
+    path("equity/", equity, name="equity"),
+    path("equity/market-overview/", equity_market_overview, name="equity_market_overview"),
+    path("equity/live-data/", equity_live_data, name="equity_live_data"),
+    path("research/", research, name="research"),
+    path("news/", news, name="news"),
+    path("bonds/", bonds, name="bonds"),
+    path("bonds/live-data/", bonds_live_data, name="bonds_live_data"),
+    path("bonds/curve-model/", treasury_curve_model, name="treasury_curve_model"),
+    path("news/company-data/", news_company_data, name="news_company_data"),
+    path(
+        "research/companies/<str:ticker>/remove/",
+        remove_research_company,
+        name="remove_research_company",
+    ),
+    path("research/company-data/", research_company_data, name="research_company_data"),
+    path("research/price-history/", research_price_history, name="research_price_history"),
+    path("research/search/", research_search, name="research_search"),
     path("", dashboard, name="home"),
     path("plaid/link-token/", plaid_link_token, name="plaid_link_token"),
     path("plaid/exchange/", plaid_exchange, name="plaid_exchange"),

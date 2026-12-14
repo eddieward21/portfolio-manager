@@ -4,65 +4,199 @@ from django.shortcuts import render
 
 """Serve the signed-in user's portfolio dashboard."""
 
-from django.db.models import Max
-
-from django.db.models import Max, Sum
+from django.db.models import Count, Max, Min, Q, Sum
 
 from portfolio.models import (
     AccountValuation,
+    BenchmarkClose,
     BrokerageAccount,
     BrokerConnection,
     HoldingSnapshot,
+    InvestmentTransaction,
+    ResearchCompany,
+    SofrObservation,
 )
 import json
+import requests
+from bisect import bisect_right
+from datetime import time, timedelta, timezone as datetime_timezone
+from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
+from math import expm1, log1p
+from zoneinfo import ZoneInfo
 
+from django import forms
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache, caches
 from django.db import transaction
 from django.http import JsonResponse
-from django.shortcuts import render
-from django.views.decorators.http import require_POST
+from django.urls import reverse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
 
-from portfolio.integrations import plaid
+from portfolio.integrations.bond_snapshots import read_snapshot
+from portfolio.integrations import ibkr_equities, ibkr_market_overview, plaid, treasury, treasury_models, yahoo_finance
 from portfolio.models import BrokerageAccount, BrokerConnection
 
-from decimal import Decimal, InvalidOperation
-
-from cryptography.fernet import InvalidToken
 
 
-def _get_equity_by_currency(connections):
-    totals = {}
+def _snapshot_equity(valuations, expected_account_count):
+    """Build daily portfolio equity and performance from saved valuations."""
+    rows = (
+        valuations.values("valuation_date", "account__currency")
+        .annotate(
+            equity=Sum("net_equity"),
+            account_count=Count("account_id"),
+            external_flow=Sum("net_external_flow"),
+            known_flow_count=Count("net_external_flow"),
+            last_observed_at=Max("observed_at"),
+            first_observed_at=Min("observed_at"),
+        )
+        .order_by("valuation_date", "account__currency")
+    )
 
-    try:
-        cipher = plaid.token_cipher()
+    days = {}
+    for row in rows:
+        day = days.setdefault(
+            row["valuation_date"],
+            {
+                "equity": {},
+                "external_flow": {},
+                "account_count": 0,
+                "observed_at": row["last_observed_at"],
+                "first_observed_at": row["first_observed_at"],
+            },
+        )
+        currency = row["account__currency"]
+        day["equity"][currency] = row["equity"]
+        day["external_flow"][currency] = (
+            row["external_flow"]
+            if row["known_flow_count"] == row["account_count"]
+            else None
+        )
+        day["account_count"] += row["account_count"]
+        day["observed_at"] = max(day["observed_at"], row["last_observed_at"])
+        day["first_observed_at"] = min(day["first_observed_at"], row["first_observed_at"])
 
-        for connection in connections:
-            access_token = cipher.decrypt(
-                connection.encrypted_access_token.encode()
-            ).decode()
-            result = plaid.fetch_accounts(access_token)
+    points = []
+    previous_date = None
+    previous_equity = {}
 
-            for account in result["accounts"]:
-                if account["type"] != "investment":
+    for valuation_date, day in days.items():
+        if day["account_count"] != expected_account_count:
+            continue
+
+        daily_pnl = {}
+        daily_return = {}
+        pending_cash_flow = {}
+        if previous_date == valuation_date - timedelta(days=1):
+            for currency, ending_equity in day["equity"].items():
+                starting_equity = previous_equity.get(currency)
+                flow = day["external_flow"][currency]
+                if starting_equity is None:
+                    continue
+                if flow is None:
+                    pending_cash_flow[currency] = True
                     continue
 
-                balances = account.get("balances") or {}
-                current = balances.get("current")
-                currency = balances.get("iso_currency_code")
+                pnl = ending_equity - starting_equity - flow
+                daily_pnl[currency] = pnl
 
-                if current is None or not currency:
-                    return {}
+                if starting_equity > 0:
+                    # Treat external flows as occurring at the end of the day.
+                    daily_return[currency] = pnl / starting_equity
 
-                amount = Decimal(str(current))
-                totals[currency] = totals.get(currency, Decimal("0")) + amount
+        points.append({
+            "date": valuation_date.isoformat(),
+            "equity": day["equity"],
+            "observed_at": day["observed_at"],
+            "first_observed_at": day["first_observed_at"],
+            "daily_pnl": daily_pnl,
+            "daily_return": daily_return,
+            "pending_cash_flow": pending_cash_flow,
+        })
+        previous_date = valuation_date
+        previous_equity = day["equity"]
 
-    except (plaid.PlaidError, InvalidToken, InvalidOperation):
-        return {}
-
-    return dict(sorted(totals.items()))
+    return points
 
 
-        
+def _add_sofr_returns(equity_points):
+    """Attach the start-of-interval SOFR equivalent to each ending point."""
+    if len(equity_points) < 2:
+        return
+
+    new_york = ZoneInfo("America/New_York")
+    latest_start = equity_points[-2]["first_observed_at"].astimezone(new_york)
+    observations = list(
+        SofrObservation.objects.filter(observation_date__lte=latest_start.date())
+        .order_by("observation_date")
+        .values_list("observation_date", "annual_percent")
+    )
+    observation_dates = [day for day, _ in observations]
+
+    for previous, current in zip(equity_points, equity_points[1:]):
+        if "USD" not in current["daily_return"]:
+            continue
+
+        start = previous["first_observed_at"].astimezone(new_york)
+        cutoff = start.date()
+        # The historical series has dates only. Allow for same-day revisions.
+        if start.time() < time(15):
+            cutoff -= timedelta(days=1)
+
+        index = bisect_right(observation_dates, cutoff) - 1
+        if index < 0:
+            continue
+
+        rate_date, annual_percent = observations[index]
+        annual_rate = float(annual_percent) / 100
+        trailing_30_day_return = annual_rate * 30 / 360
+        current["sofr_daily_return"] = expm1(log1p(trailing_30_day_return) / 30)
+        current["sofr_observation_date"] = rate_date.isoformat()
+
+
+def _holding_groups(valuations):
+    """Keep positions separate by account and calculate weights within each currency."""
+    holdings = (
+        HoldingSnapshot.objects.filter(valuation__in=valuations)
+        .select_related("security", "valuation__account")
+        .order_by("security__currency", "-market_value", "pk")
+    )
+    groups = {}
+    for position in holdings:
+        security = position.security
+        group = groups.setdefault(security.currency, {
+            "currency": security.currency, "rows": [], "total": Decimal(0), "sectors": {},
+        })
+        asset = security.asset_type or "unknown"
+        sector = security.sector.strip() or ("Unclassified" if asset == "equity" else "—")
+        group["rows"].append({"position": position, "asset": asset, "sector": sector})
+        group["total"] += position.market_value
+        if asset == "equity":
+            sectors = group["sectors"]
+            sectors[sector] = sectors.get(sector, Decimal(0)) + position.market_value
+
+    for group in groups.values():
+        total = group["total"]
+        for row in group["rows"]:
+            row["weight"] = row["position"].market_value * 100 / total if total else None
+        sectors = group.pop("sectors")
+        equity = group["equity"] = sum(sectors.values(), Decimal(0))
+        group["chartable"] = equity > 0 and all(value >= 0 for value in sectors.values())
+        group["sectors"] = []
+        offset = Decimal(0)
+        for name, value in sorted(sectors.items(), key=lambda item: -item[1]):
+            weight = value * 100 / equity if equity else None
+            group["sectors"].append({
+                "name": name, "value": value, "weight": weight, "offset": -offset,
+            })
+            offset += weight or 0
+    return list(groups.values())
+
+
 @login_required
 def dashboard(request):
     connections = list(
@@ -78,40 +212,405 @@ def dashboard(request):
         for connection in connections
         if connection.status == BrokerConnection.Status.ACTIVE
     ]
-    valuations = AccountValuation.objects.filter(
-    account__connection__in=active_connections,
-    account__is_active=True,
+    accounts = BrokerageAccount.objects.filter(
+        connection__in=active_connections,
+        is_active=True,
     )
+    valuations = AccountValuation.objects.filter(account__in=accounts)
+    equity_points = _snapshot_equity(valuations, accounts.count())
+    _add_sofr_returns(equity_points)
+    sessions = (
+        valuations.values("valuation_date")
+        .annotate(
+            account_count=Count("pk"),
+            known_session_count=Count("market_session"),
+            estimated_close_count=Count("pk", filter=Q(is_close_snapshot=True)),
+            first_session=Min("market_session"),
+            last_session=Max("market_session"),
+        )
+    )
+    verified_sessions = {
+        row["valuation_date"].isoformat(): row["first_session"].isoformat()
+        for row in sessions
+        if row["known_session_count"] == row["account_count"]
+        and row["first_session"] == row["last_session"]
+    }
+
+    estimated_close_dates = {
+        row["valuation_date"].isoformat()
+        for row in sessions if row["estimated_close_count"]
+    }
+    for point in equity_points:
+        session = verified_sessions.get(point["date"])
+        point["market_session"] = session or point["date"]
+        point["estimated_market_session"] = (
+            session is None or point["date"] in estimated_close_dates
+        )
+
+    benchmark_levels = {
+        session.isoformat(): close
+        for session, close in BenchmarkClose.objects.filter(
+            symbol="^SP500TR",
+        ).values_list("session_date", "close")
+    } if equity_points else {}
+    latest_equity = equity_points[-1] if equity_points else None
+
     latest_snapshot_date = valuations.aggregate(
         latest_date=Max("valuation_date")
     )["latest_date"]
 
     latest_valuations = valuations.filter(valuation_date=latest_snapshot_date)
-    last_snapshot_at = latest_valuations.aggregate(
-        latest_observation=Max("observed_at")
-    )["latest_observation"]
 
-    sector_rows = (
-        HoldingSnapshot.objects.filter(
-            valuation__in=latest_valuations,
-            security__asset_type="equity",
+    groups = _holding_groups(latest_valuations)
+    positions = [row for group in groups for row in group["rows"]]
+    recent_trades = (
+        InvestmentTransaction.objects.filter(
+            account__connection__owner=request.user,
+            kind__in=[
+                InvestmentTransaction.Kind.BUY,
+                InvestmentTransaction.Kind.SELL,
+            ],
+            is_canceled=False,
         )
-        .values("security__sector", "security__currency")
-        .annotate(market_value=Sum("market_value"))
-        .order_by("security__currency", "-market_value")
+        .select_related("account", "security")
+        .order_by("-trade_date", "-pk")[:10]
     )
-
     return render(
         request,
         "portfolio/dashboard.html",
         {
             "broker_connections": connections,
-            "equity_by_currency": _get_equity_by_currency(active_connections),
-            "last_snapshot_at": last_snapshot_at,
+            "equity_points": equity_points,
+            "equity_by_currency": latest_equity["equity"] if latest_equity else {},
+            "last_snapshot_at": latest_equity["observed_at"] if latest_equity else None,
             "latest_snapshot_date": latest_snapshot_date,
-            "sector_rows": sector_rows,
+            "holding_groups": groups,
+            "equity_groups": [group for group in groups if group["sectors"]],
+            "holding_count": len(positions),
+            "holding_assets": sorted({row["asset"] for row in positions}),
+            "holding_sectors": sorted({row["sector"] for row in positions}),
+            "recent_trades": recent_trades,
+            "benchmark_levels": benchmark_levels,
         },
     )
+
+RESEARCH_COLUMNS = (
+    ("price", "Current value", "trading_currency"),
+    ("volatility", "Volatility (30D Ann.)", "%"),
+    ("dividend_yield", "Div. yield", "%"),
+    ("moving_average_delta", "Above/below 200-day MA", "direction"),
+    ("revenue_growth", "Quarterly rev. growth (YoY)", "%"),
+    ("assets", "Total assets", "reporting_currency"),
+    ("liabilities", "Total liabilities", "reporting_currency"),
+    ("net_income", "TTM net income", "reporting_currency"),
+    ("eps", "TTM diluted EPS", "reporting_currency"),
+    ("operating_margin", "TTM operating margin", "%"),
+)
+
+
+class ResearchForm(forms.Form):
+    symbol = forms.RegexField(
+        r"^[A-Za-z0-9][A-Za-z0-9.-]*$", max_length=20, label="Ticker",
+        error_messages={"invalid": "Enter a ticker such as AAPL or BRK-B."},
+    )
+
+
+def _research_cell(data, key, unit):
+    value = data.get(key)
+    if value is None:
+        return "—"
+    if unit == "%":
+        return f"{value:.2%}"
+    if unit == "direction":
+        if value == 0:
+            return "At average"
+        return f"{'Above' if value > 0 else 'Below'} by {abs(value):.2%}"
+    if key in {"assets", "liabilities", "net_income"}:
+        for scale, suffix in ((1_000_000_000, "B"), (1_000_000, "M")):
+            if abs(value) >= scale:
+                currency = data.get(unit) or ""
+                amount = (Decimal(str(value)) / scale).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP,
+                )
+                return f"{amount:,.2f}{suffix} {currency}".strip()
+    return f"{value:,.2f} {data.get(unit) or ''}".strip()
+
+
+def _research_cache_key(symbol):
+    return f"portfolio:research:yahoo:v3:{symbol}"
+
+
+def _research_data(symbol):
+    key = _research_cache_key(symbol)
+    data = cache.get(key)
+    if data is not None:
+        return data
+
+    data = yahoo_finance.fetch_stock_research(symbol)
+    if not any(data.get(metric) is not None for metric, _, _ in RESEARCH_COLUMNS):
+        return None
+
+    cache.set(key, data, timeout=300)
+    return data
+
+
+@login_required
+def research(request):
+    if request.method == "POST":
+        return equity(request)
+    return redirect(reverse("equity", query=request.GET, fragment="research"))
+
+
+@login_required
+def equity(request):
+    adding = request.method == "POST"
+    params = request.POST if adding else request.GET
+    form = ResearchForm(params if adding or "symbol" in params else None)
+
+    companies = ResearchCompany.objects.filter(owner=request.user).order_by("pk")
+    saved_symbols = list(companies.values_list("ticker", flat=True))
+    symbols = saved_symbols.copy()
+    symbols_on_file = set(symbols)
+    loaded = {}
+
+    if form.is_valid():
+        symbol = form.cleaned_data["symbol"].upper()
+        if adding and symbol in symbols_on_file:
+            return redirect("equity")
+
+        loaded[symbol] = _research_data(symbol)
+        if loaded[symbol] is None:
+            form.add_error("symbol", "Yahoo Finance returned no data for this ticker.")
+        elif adding:
+            ResearchCompany.objects.get_or_create(owner=request.user, ticker=symbol)
+            return redirect("equity")
+        elif symbol not in symbols_on_file:
+            symbols.append(symbol)
+
+    rows = []
+    for symbol in symbols:
+        data = loaded[symbol] if symbol in loaded else cache.get(_research_cache_key(symbol))
+        rows.append({
+            "symbol": symbol,
+            "saved": symbol in symbols_on_file,
+            "needs_data": symbol not in loaded and data is None,
+            "company_name": data.get("company_name") if data else None,
+            "sector": (data.get("sector") or "Unclassified") if data else "",
+            "cells": [
+                _research_cell(data or {}, metric, unit)
+                for metric, _, unit in RESEARCH_COLUMNS
+            ],
+        })
+
+    return render(request, "portfolio/equity.html", {
+        "market_indices": [(symbol, spec[0]) for symbol, spec in ibkr_market_overview.INDICES.items()],
+        "symbols": saved_symbols,
+        "form": form,
+        "rows": rows,
+        "columns": [label for _, label, _ in RESEARCH_COLUMNS],
+        "chart_ranges": yahoo_finance.CHART_RANGES,
+    })
+
+
+@login_required
+@require_POST
+def remove_research_company(request, ticker):
+    company = get_object_or_404(
+        ResearchCompany, owner=request.user, ticker=ticker,
+    )
+    company.delete()
+    return redirect("equity")
+
+
+def _overnight_sofr():
+    key = "portfolio:sofr:overnight"
+    saved = cache.get(key)
+    if saved is not None:
+        return saved
+    try:
+        response = requests.get("https://markets.newyorkfed.org/api/rates/secured/sofr/last/2.json", timeout=3)
+        response.raise_for_status()
+        latest, previous = sorted(response.json()["refRates"], key=lambda r: r["effectiveDate"], reverse=True)
+        rate = latest["percentRate"]
+        result = {"value": rate, "change": (rate - previous["percentRate"]) * 100,
+                  "status": latest["effectiveDate"]}
+    except (requests.RequestException, ValueError, TypeError, KeyError):
+        result = {}
+    cache.set(key, result, timeout=3600 if result else 60)
+    return result
+
+
+@login_required
+@require_GET
+def bonds(request):
+    return render(request, "portfolio/bonds.html", {
+        "yield_curve": treasury.latest_yield_curve(),
+        "bond_tiles": ("US 2Y", "US 5Y", "US 10Y", "US 30Y", "2s10s Sprd", "SOFR O/N", "ICE MOVE"),
+    })
+
+
+@login_required
+@require_GET
+@never_cache
+def bonds_live_data(request):
+    snapshot = read_snapshot(caches["market_data"])
+    if snapshot is None:
+        snapshot = {"status": "disconnected", "securities": [], "curve": [], "historical": None}
+    return JsonResponse({**snapshot, "sofr": _overnight_sofr()})
+
+
+@login_required
+@require_GET
+def treasury_curve_model(request):
+    model = request.GET.get("model")
+    horizon = request.GET.get("horizon", "12")
+    if model not in treasury_models.MODELS or horizon not in {"3", "6", "12", "24"}:
+        return JsonResponse({"error": "Invalid model or horizon."}, status=400)
+
+    curve = treasury.latest_yield_curve()
+    if curve is None:
+        return JsonResponse({"error": "Treasury yields are unavailable."}, status=503)
+    if request.GET.get("as_of") != curve["date"].isoformat():
+        return JsonResponse({"error": "A new Treasury curve is available. Reload the page."}, status=409)
+
+    try:
+        result = treasury_models.model_curve(curve["points"], model, int(horizon))
+    except treasury_models.CurveModelError as exc:
+        return JsonResponse({"error": str(exc)}, status=422)
+    return JsonResponse(result)
+
+
+@login_required
+@require_GET
+def news(request):
+    return redirect(reverse("equity", fragment="company-news"))
+
+
+@login_required
+@require_GET
+def news_company_data(request):
+    form = ResearchForm(request.GET)
+    if not form.is_valid():
+        return JsonResponse({"error": "Invalid ticker."}, status=400)
+
+    symbol = form.cleaned_data["symbol"].upper()
+    if not ResearchCompany.objects.filter(owner=request.user, ticker=symbol).exists():
+        return JsonResponse({"error": "Company not found."}, status=404)
+
+    key = f"portfolio:news:{symbol}"
+    articles = cache.get(key)
+    if articles is None:
+        articles = yahoo_finance.fetch_company_news(symbol)
+        if articles is None:
+            return JsonResponse({"error": "News is temporarily unavailable."}, status=503)
+        cache.set(key, articles, timeout=900)
+
+    cutoff = (timezone.now() - timedelta(days=7)).astimezone(datetime_timezone.utc).isoformat()
+    return JsonResponse({"articles": [
+        article for article in articles
+        if article["published_at"] >= cutoff
+    ]})
+
+
+@login_required
+@require_GET
+def research_company_data(request):
+    form = ResearchForm(request.GET)
+    if not form.is_valid():
+        return JsonResponse({"error": "Invalid ticker."}, status=400)
+
+    symbol = form.cleaned_data["symbol"].upper()
+    if not ResearchCompany.objects.filter(owner=request.user, ticker=symbol).exists():
+        return JsonResponse({"error": "Company not found."}, status=404)
+
+    data = _research_data(symbol)
+    if data is None:
+        return JsonResponse({"error": "Research data unavailable."}, status=503)
+
+    return JsonResponse({
+        "company_name": data.get("company_name"),
+        "sector": data.get("sector") or "Unclassified",
+        "cells": [
+            _research_cell(data, metric, unit)
+            for metric, _, unit in RESEARCH_COLUMNS
+        ],
+    })
+
+
+@login_required
+@require_GET
+def research_search(request):
+    query = " ".join(request.GET.get("q", "").split())
+    if not 2 <= len(query) <= 80:
+        return JsonResponse({"error": "Enter 2–80 search characters."}, status=400)
+
+    digest = sha256(query.casefold().encode()).hexdigest()
+    key = f"portfolio:research:search:{digest}"
+    matches = cache.get(key)
+    if matches is None:
+        matches = yahoo_finance.search_companies(query)
+        if matches is None:
+            return JsonResponse({"error": "Company search is temporarily unavailable."}, status=503)
+        cache.set(key, matches, timeout=300)
+    return JsonResponse({"matches": matches})
+
+
+@login_required
+@require_GET
+@never_cache
+def equity_market_overview(request):
+    market = caches["market_data"]
+    market.set(ibkr_market_overview.DEMAND, True, timeout=ibkr_equities.LEASE_SECONDS)
+    return JsonResponse(ibkr_market_overview.snapshot(market))
+
+
+@login_required
+@require_GET
+@never_cache
+def equity_live_data(request):
+    form = ResearchForm(request.GET)
+    if not form.is_valid():
+        return JsonResponse({"error": "Invalid ticker."}, status=400)
+    symbol = form.cleaned_data["symbol"].upper()
+    if not ResearchCompany.objects.filter(owner=request.user, ticker=symbol).exists():
+        return JsonResponse({"error": "Company not found."}, status=404)
+
+    market = caches["market_data"]
+    now = timezone.now()
+    if ibkr_equities.regular_hours(now):
+        market.set(ibkr_equities.demand_key(symbol), True, timeout=ibkr_equities.LEASE_SECONDS)
+    snapshot = market.get(ibkr_equities.stream_key(symbol))
+    if ibkr_equities.fresh(snapshot, now):
+        remaining = snapshot["as_of"] + ibkr_equities.FRESH_SECONDS * 1000 - int(now.timestamp() * 1000)
+        return JsonResponse({"symbol": symbol, "status": "live", "remaining_ms": remaining, **snapshot})
+    return JsonResponse({"symbol": symbol, "status": "historical"})
+
+
+@login_required
+@require_GET
+def research_price_history(request):
+    form = ResearchForm(request.GET)
+    chart_range = request.GET.get("range", "1D")
+    if not form.is_valid() or chart_range not in yahoo_finance.CHART_RANGES:
+        return JsonResponse({"error": "Choose a valid ticker and chart range."}, status=400)
+
+    symbol = form.cleaned_data["symbol"].upper()
+    key = f"portfolio:research:price-chart:{symbol}:{chart_range}"
+    archive = f"portfolio:equity:history:v1:{symbol}"
+    data = cache.get(key)
+    if data is None:
+        data = yahoo_finance.fetch_price_chart(symbol, chart_range)
+        if data is None and chart_range == "1D":
+            saved = caches["market_data"].get(archive)
+            if saved:
+                return JsonResponse({**saved, "cached": True})
+        if data is None:
+            return JsonResponse({"error": "Price history is unavailable for this range."}, status=503)
+        if chart_range == "1D" and data.get("points"):
+            caches["market_data"].set(archive, data, timeout=7 * 86400)
+        cache.set(key, data, timeout=120 if chart_range == "1D" else 900)
+    return JsonResponse(data)
+
 
 @login_required
 @require_POST

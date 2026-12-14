@@ -131,6 +131,16 @@ STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 load_dotenv(BASE_DIR / ".env")
 
+MARKET_DATA_REDIS_URL = os.getenv("MARKET_DATA_REDIS_URL")
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "market_data": (
+        {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": MARKET_DATA_REDIS_URL}
+        if MARKET_DATA_REDIS_URL else
+        {"BACKEND": "django.core.cache.backends.filebased.FileBasedCache", "LOCATION": BASE_DIR / ".market-data-cache"}
+    ),
+}
+
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
     "allauth.account.auth_backends.AuthenticationBackend",

@@ -1,0 +1,16 @@
+#research-chart .button-group { flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#chart-source {
+    background: #e9eef4;
+    color: #345474;
+    padding: 4px 10px;
+    border-radius: 16px;
+    font-size: .85rem;
+    font-weight: 600;
+}
+#chart-source[data-mode="live"] { color: #105b3e; background: #def2e5; }
+#chart-source[data-mode="connecting"] { color: #81500e; background: #fbefce; }
+#research-chart-price { color: var(--ink); }
+#intraday-tools button { font-size: .82rem; padding: 5px 10px; }
+#intraday-tools [aria-pressed="true"] { background: var(--indicator, var(--green)); }
+#bar-info { font-size: .86rem; margin-top: 8px; }
+#intraday-tools:not([hidden]) + canvas { height: clamp(300px, 42vh, 450px); }

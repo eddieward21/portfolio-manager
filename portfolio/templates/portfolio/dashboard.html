@@ -1,23 +1,51 @@
 <!-- Render the signed-in portfolio dashboard with sample data. -->
-{% load static tz %}
+{% load static tz l10n %}
 <!doctype html>
 <html lang="en">
 <head>
     <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
-    <script src="{% static 'portfolio/dashboard.js' %}" defer></script>
+    <script src="{% static 'portfolio/dashboard.js' %}?v=holdings-1" defer></script>
 
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Portfolio overview</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=holdings-1">
+    <style>
+        .metric-visibility {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .metric-mask,
+        .metric-eye {
+            color: var(--muted);
+        }
+
+        .metric-eye {
+            display: inline-grid;
+            place-items: center;
+            flex: none;
+            width: 2rem;
+            height: 2rem;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            cursor: pointer;
+        }
+
+        .metric-eye[aria-expanded="true"] .metric-eye-slash {
+            display: none;
+        }
+    </style>
 </head>
 <body>
     <header class="site-header">
         <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
-        <nav aria-label="Dashboard sections">
-            <a href="#overview">Overview</a>
-            <a href="#trades">Trades</a>
-            <a href="#connections">Connections</a>
+        <nav aria-label="Pages">
+            <a href="{% url 'dashboard' %}" aria-current="page">Overview</a>
+            <a href="{% url 'equity' %}">Equity</a>
+            <a href="{% url 'bonds' %}">Bonds</a>
         </nav>
         <form method="post" action="{% url 'account_logout' %}">
             {% csrf_token %}
@@ -50,68 +78,112 @@
                 </select>
             </label>
             <div class="button-group" role="group" aria-label="Date range shortcuts">
+                <button type="button" data-range="1D" aria-pressed="false">1D</button>
                 <button type="button" data-range="1W" aria-pressed="false">1W</button>
                 <button type="button" data-range="1M" aria-pressed="false">1M</button>
-                <button type="button" data-range="1Y" aria-pressed="true">1Y</button>
+                <button type="button" data-range="1Y" aria-pressed="false">1Y</button>
                 <button type="button" data-range="3Y" aria-pressed="false">3Y</button>
                 <button type="button" data-range="5Y" aria-pressed="false">5Y</button>
             </div>
             <label for="start-date">Start date
-                <input id="start-date" type="date" value="2025-12-05">
+                <input id="start-date" type="date">
             </label>
             <label for="end-date">End date
-                <input id="end-date" type="date" value="2026-12-04">
+                <input id="end-date" type="date">
             </label>
         </section>
 
         <dl class="panel metrics summary">
-            
             <div>
-    <dt>Total equity</dt>
-    <dd>
-        {% for currency, amount in equity_by_currency.items %}
-            {% if currency == "USD" %}
-                ${{ amount|floatformat:"2g" }}
-            {% else %}
-                {{ amount|floatformat:"2g" }} {{ currency }}
-            {% endif %}
-            {% if not forloop.last %}<br>{% endif %}
-        {% empty %}
-            Unavailable
-        {% endfor %}
-
-        <br>
-        <small>
-            {% if last_snapshot_at %}
-                Last snapshot:
-                {% timezone "America/New_York" %}
-                    {{ last_snapshot_at|date:"M j, Y, g:i A T" }}
-                {% endtimezone %}
-            {% else %}
-                No snapshot recorded yet
-            {% endif %}
-        </small>
-    </dd>
-</div>
-
-            <div><dt>Daily P&amp;L</dt><dd class="gain">+$742.18</dd></div>
-            <div><dt>Period return</dt><dd class="gain">+12.8%</dd></div>
+                <dt>Total equity</dt>
+                <dd>
+                    <div class="metric-visibility">
+                        <span id="metric-total-equity" hidden>
+                            {% for currency, amount in equity_by_currency.items %}
+                                {% if currency == "USD" %}
+                                    ${{ amount|floatformat:"2g" }}
+                                {% else %}
+                                    {{ amount|floatformat:"2g" }} {{ currency }}
+                                {% endif %}
+                                {% if not forloop.last %}<br>{% endif %}
+                            {% empty %}
+                                Unavailable
+                            {% endfor %}
+                        </span>
+                        <span class="metric-mask" aria-hidden="true">----------</span>
+                        <button class="metric-eye" type="button" aria-controls="metric-total-equity"
+                                aria-expanded="false" aria-label="Show total equity">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" stroke-width="1.7"
+                                 stroke-linecap="round" stroke-linejoin="round"
+                                 aria-hidden="true" focusable="false">
+                                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/>
+                                <circle cx="12" cy="12" r="2.5"/>
+                                <path class="metric-eye-slash" d="m3 3 18 18"/>
+                            </svg>
+                        </button>
+                    </div>
+                </dd>
+            </div>
+            <div>
+                <dt>Period P&amp;L</dt>
+                <dd>
+                    <div class="metric-visibility">
+                        <span id="metric-period-pnl" hidden>Unavailable</span>
+                        <span class="metric-mask" aria-hidden="true">-------</span>
+                        <button class="metric-eye" type="button" aria-controls="metric-period-pnl"
+                                aria-expanded="false" aria-label="Show period P&amp;L">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" stroke-width="1.7"
+                                 stroke-linecap="round" stroke-linejoin="round"
+                                 aria-hidden="true" focusable="false">
+                                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/>
+                                <circle cx="12" cy="12" r="2.5"/>
+                                <path class="metric-eye-slash" d="m3 3 18 18"/>
+                            </svg>
+                        </button>
+                    </div>
+                </dd>
+            </div>
+            <div><dt>Period return</dt><dd id="metric-period-return">Unavailable</dd></div>
         </dl>
+        <p id="cash-flow-status" class="muted" role="status" hidden>Pending cash-flow reconciliation for the selected period.</p>
         <div class="overview-grid">
             <section class="panel chart-panel">
                 <div class="section-heading">
-                    <h2>Equity curve</h2>
-                    <div class="button-group" role="group" aria-label="Chart series">
-                        <button type="button" data-series="equity" aria-pressed="true">
-                            Account value
-                        </button>
-                        <button type="button" data-series="returns" aria-pressed="false">
-                            Adjusted return
-                        </button>
+                    <div>
+                        <h2>Equity curve</h2>
+                        <small style="font-size: 0.8rem; font-weight: 400; color: #6b7280;">
+                            {% if last_snapshot_at %}
+                                Latest complete snapshot:
+                                {% timezone "America/New_York" %}
+                                    {{ last_snapshot_at|date:"M j, Y, g:i A T" }}
+                                {% endtimezone %}
+                            {% else %}
+                                No complete snapshot yet
+                            {% endif %}
+                        </small>
                     </div>
+                    {% if equity_by_currency %}
+                        <label for="equity-currency">
+                            Currency
+                            <select id="equity-currency">
+                                {% for currency in equity_by_currency %}
+                                    <option value="{{ currency }}">{{ currency }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                    {% endif %}
+                    <label for="compare-sp500">
+                        <input id="compare-sp500" type="checkbox">
+                        Compare with S&amp;P 500 Total Return
+                    </label>
                 </div>
-                <canvas id="equity-chart" role="img" aria-label="Sample account value over time">
-                    Sample portfolio performance chart.
+                {{ equity_points|json_script:"equity-snapshot-data" }}
+                {{ benchmark_levels|json_script:"sp500-benchmark-data" }}
+                <p id="equity-chart-status" class="muted" role="status"></p>
+                <canvas id="equity-chart" role="img" aria-label="Account value from saved snapshots">
+                    Account value from saved snapshots.
                 </canvas>
             </section>
 
@@ -135,37 +207,55 @@
             </section>
         </div>
 
-        <section class="panel">
-    <h2>Equity holdings by sector</h2>
-    {% if latest_snapshot_date %}
-        <p>Based on holdings captured {{ latest_snapshot_date|date:"M j, Y" }}.</p>
-    {% endif %}
-    <table>
-        <thead>
-            <tr>
-                <th scope="col">Sector</th>
-                <th scope="col">Market value</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for row in sector_rows %}
-                <tr>
-                    <td>{{ row.security__sector|default:"Unclassified" }}</td>
-                    <td>{{ row.market_value|floatformat:"2g" }} {{ row.security__currency }}</td>
-                </tr>
-            {% empty %}
-                <tr><td colspan="2">No equity holdings in the latest snapshot.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</section>
-
         <dl class="panel metrics risk">
-            <div><dt>Sharpe ratio</dt><dd>1.24</dd></div>
-            <div><dt>Portfolio beta</dt><dd>0.92</dd></div>
-            <div><dt>Max drawdown</dt><dd>−8.4%</dd></div>
-            <div><dt>Calmar ratio</dt><dd>1.52</dd></div>
+            <div><dt>Sharpe ratio (30-day SOFR)</dt><dd id="metric-sharpe">Unavailable</dd></div>
+            <div><dt id="metric-beta-label">Portfolio beta</dt><dd id="metric-beta">Unavailable</dd></div>
+            <div><dt>Max drawdown</dt><dd id="metric-drawdown">Unavailable</dd></div>
+            <div><dt>Annualized volatility</dt><dd id="metric-volatility">Unavailable</dd></div>
         </dl>
+
+        <section class="panel allocation">
+            <h2>Equity holdings by sector</h2>
+            {% if latest_snapshot_date %}<p class="muted">Direct equities as of {{ latest_snapshot_date|date:"M j, Y" }}</p>{% endif %}
+            {% for group in equity_groups %}
+                <div class="sector-layout">
+                    {% if group.chartable %}
+                        <div class="sector-ring">
+                            <svg viewBox="0 0 100 100" role="img" aria-label="{{ group.currency }} equity allocation by sector">
+                                {% for slice in group.sectors %}
+                                    {% if slice.weight %}
+                                    <circle cx="50" cy="50" r="40" pathLength="100" transform="rotate(-90 50 50)"
+                                            stroke-dasharray="{{ slice.weight|unlocalize }} 100" stroke-dashoffset="{{ slice.offset|unlocalize }}"
+                                            data-index="{{ forloop.counter0 }}">
+                                        <title>{{ slice.name }} · {{ slice.value|floatformat:"2g" }} {{ group.currency }} · {{ slice.weight|floatformat:2 }}%</title>
+                                    </circle>
+                                    {% endif %}
+                                {% endfor %}
+                            </svg>
+                            <div><span class="muted">Equities · {{ group.currency }}</span><strong>{{ group.equity|floatformat:"2g" }}</strong></div>
+                        </div>
+                    {% else %}
+                        <p class="muted">A pie chart requires positive total equity and no negative sector values.</p>
+                    {% endif %}
+                    <div class="table-scroll">
+                        <table>
+                            <thead><tr><th>Sector</th><th>Market value ({{ group.currency }})</th><th>Weight</th></tr></thead>
+                            <tbody>
+                                {% for slice in group.sectors %}
+                                <tr data-index="{{ forloop.counter0 }}">
+                                    <td><i></i>{{ slice.name }}</td>
+                                    <td>{{ slice.value|floatformat:"2g" }}</td>
+                                    <td>{% if slice.weight != None %}{{ slice.weight|floatformat:2 }}%{% else %}—{% endif %}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% empty %}
+                <p>No equity holdings in the latest snapshot.</p>
+            {% endfor %}
+        </section>
 
         <section id="trades" class="panel trades">
             <h2>Recent trades</h2>
@@ -182,20 +272,94 @@
                         </tr>
                     </thead>
                     <tbody>
+                    {% for trade in recent_trades %}
                         <tr>
-                            <td>Dec 4, 2026</td><td>AAPL</td>
-                            <td class="gain">Buy</td><td>50</td>
-                            <td>$203.17</td><td>$10,158.50</td>
+                            <td>{{ trade.trade_date|date:"M j, Y" }}</td>
+                            <td>{{ trade.security.ticker|default:trade.security.name|default:"—" }}</td>
+                            <td>{{ trade.get_kind_display }}</td>
+                            <td>{{ trade.quantity|floatformat:"-6"|default:"—" }}</td>
+                            <td>
+                                {{ trade.unit_price|floatformat:"2g"|default:"—" }}
+                                {% if trade.unit_price != None %}{{ trade.currency }}{% endif %}
+                            </td>
+                            <td>
+                                {{ trade.cash_amount|floatformat:"2g"|default:"—" }}
+                                {% if trade.cash_amount != None %}{{ trade.currency }}{% endif %}
+                            </td>
                         </tr>
-                        <tr>
-                            <td>Dec 3, 2026</td><td>MSFT</td>
-                            <td class="loss">Sell</td><td>25</td>
-                            <td>$512.40</td><td>$12,810.00</td>
-                        </tr>
-                    </tbody>
+                    {% empty %}
+                        <tr><td colspan="6">No trades synced yet.</td></tr>
+                    {% endfor %}
+                </tbody>
                 </table>
             </div>
         </section>
+        <section class="panel" id="holdings">
+            <div class="section-heading">
+                <h2>Portfolio holdings</h2>
+                <span class="muted" role="status" data-count>{{ holding_count }} positions</span>
+            </div>
+            {% if holding_groups %}
+                <p class="muted">As of {{ latest_snapshot_date|date:"M j, Y" }} · Weights use all holdings in each currency.</p>
+                <div class="filters">
+                    <label>Search <input type="search" placeholder="Ticker or security name"></label>
+                    <label>Asset class <select data-asset-filter>
+                        <option value="">All</option>
+                        {% for asset in holding_assets %}<option value="{{ asset }}">{{ asset|upper }}</option>{% endfor %}
+                    </select></label>
+                    <label>Sector <select data-sector-filter>
+                        <option value="">All</option>
+                        {% for sector in holding_sectors %}<option>{{ sector }}</option>{% endfor %}
+                    </select></label>
+                </div>
+                {% for group in holding_groups %}
+                <div class="table-scroll" tabindex="0" role="region" aria-label="{{ group.currency }} holdings">
+                    <table>
+                        <thead><tr>
+                            <th>Ticker</th><th>Security</th><th>Account</th><th>Asset class</th><th>Sector</th>
+                            <th>Quantity</th><th>Unit price</th><th aria-sort="descending">Market value ({{ group.currency }})</th>
+                            <th>Weight</th><th>Price as of</th>
+                        </tr></thead>
+                        <tbody>
+                            {% for row in group.rows %}
+                            {% with item=row.position %}
+                            <tr data-asset="{{ row.asset }}" data-sector="{{ row.sector }}">
+                                <td><strong>{{ item.security.ticker|default:"—" }}</strong></td>
+                                <td>{{ item.security.name }}</td><td>{{ item.valuation.account }}</td>
+                                <td>{{ row.asset|upper }}</td><td>{{ row.sector }}</td>
+                                <td data-value="{{ item.quantity|unlocalize }}">{{ item.quantity|floatformat:"-10g" }}</td>
+                                <td data-value="{{ item.unit_price|default_if_none:''|unlocalize }}">{{ item.unit_price|floatformat:"-6g"|default:"—" }}</td>
+                                <td data-value="{{ item.market_value|unlocalize }}">{{ item.market_value|floatformat:"2g" }}</td>
+                                <td data-value="{{ row.weight|default_if_none:''|unlocalize }}">{% if row.weight != None %}{{ row.weight|floatformat:2 }}%{% else %}—{% endif %}</td>
+                                <td>{{ item.price_as_of|date:"Y-m-d"|default:"—" }}</td>
+                            </tr>
+                            {% endwith %}
+                            {% endfor %}
+                        </tbody>
+                        <tfoot><tr><th colspan="7">All holdings · {{ group.currency }}</th><td>{{ group.total|floatformat:"2g" }}</td><td colspan="2"></td></tr></tfoot>
+                    </table>
+                </div>
+                {% endfor %}
+                <p data-empty hidden>No holdings match these filters.</p>
+            {% else %}
+                <p>No holdings in the latest snapshot.</p>
+            {% endif %}
+        </section>
     </main>
+    <script>
+        for (const button of document.querySelectorAll(".metric-eye")) {
+            const value = document.getElementById(button.getAttribute("aria-controls"));
+            const mask = button.previousElementSibling;
+            const label = button.getAttribute("aria-label").slice("Show ".length);
+
+            button.addEventListener("click", () => {
+                const show = value.hidden;
+                value.hidden = !show;
+                mask.hidden = show;
+                button.setAttribute("aria-expanded", String(show));
+                button.setAttribute("aria-label", (show ? "Hide " : "Show ") + label);
+            });
+        }
+    </script>
 </body>
 </html>

@@ -1,0 +1,45 @@
+.market-overview {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 0;
+    overflow: hidden;
+}
+.market-index, .market-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.market-index {
+    padding: 12px clamp(12px, 1.6vw, 24px);
+    border-right: 1px solid var(--line);
+    line-height: 1.4;
+}
+.market-index:nth-child(3n) { border-right: none; }
+.market-label, .market-index small, .market-footer { color: var(--muted); font-size: 12px; }
+.market-label { letter-spacing: .07em; text-transform: uppercase; font-weight: 600; }
+.market-index strong { display: block; font-size: 21px; }
+.market-move { text-align: right; }
+.market-move strong { font-size: 17px; }
+.market-move [data-mode="live"] { color: var(--green); }
+.market-footer {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--line);
+    padding: 6px clamp(12px, 1.6vw, 24px);
+}
+@media (max-width: 900px) {
+    .market-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .market-index:nth-child(odd) { border-right: 1px solid var(--line); }
+    .market-index:nth-child(even) { border-right: none; }
+}
+@media (max-width: 620px) {
+    .market-overview { grid-template-columns: minmax(0, 1fr); }
+    .market-index:nth-child(odd) { border-right: none; }
+    .market-index { padding-block: 8px; }
+}
+@media (min-width: 901px) {
+    #live-bonds .market-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    #live-bonds .market-index { border-right: 1px solid var(--line); padding-inline: 12px; }
+    #live-bonds .market-index:nth-child(4n) { border-right: none; }
+}

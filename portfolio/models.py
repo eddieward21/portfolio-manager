@@ -80,7 +80,7 @@ class Security(models.Model):
     currency = models.CharField(max_length=3, default="USD")
     sector = models.CharField(max_length=255, blank=True, default="")
     industry = models.CharField(max_length=255, blank=True, default="")
-    
+
     class Meta:
         constraints = [
             models.UniqueConstraint(
@@ -153,6 +153,10 @@ class AccountValuation(models.Model):
     )
     valuation_date = models.DateField()
     observed_at = models.DateTimeField()
+    # The market close this valuation represents, once verified.
+    market_session = models.DateField(null=True, blank=True)
+    is_midnight_snapshot = models.BooleanField(default=False)
+    is_close_snapshot = models.BooleanField(default=False)
     net_equity = models.DecimalField(max_digits=20, decimal_places=6)
     cash_value = models.DecimalField(
         max_digits=20, decimal_places=6, null=True, blank=True
@@ -162,6 +166,7 @@ class AccountValuation(models.Model):
     net_external_flow = models.DecimalField(
         max_digits=20, decimal_places=6, null=True, blank=True
     )
+    plaid_flow_reconciled = models.BooleanField(default=False)
     status = models.CharField(
         max_length=12, choices=Status.choices, default=Status.PROVISIONAL
     )
@@ -192,5 +197,36 @@ class HoldingSnapshot(models.Model):
             models.UniqueConstraint(
                 fields=["valuation", "security"],
                 name="portfolio_unique_valuation_security",
+            )
+        ]
+
+class BenchmarkClose(models.Model):
+    symbol = models.CharField(max_length=20)
+    session_date = models.DateField()
+    close = models.DecimalField(max_digits=18, decimal_places=6)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("symbol", "session_date"),
+                name="portfolio_unique_benchmark_session",
+            )
+        ]
+
+
+class SofrObservation(models.Model):
+    observation_date = models.DateField(primary_key=True)
+    annual_percent = models.DecimalField(max_digits=9, decimal_places=5)
+
+
+class ResearchCompany(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    ticker = models.CharField(max_length=20)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("owner", "ticker"),
+                name="portfolio_unique_research_company",
             )
         ]

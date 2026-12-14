@@ -6,6 +6,7 @@ from django.contrib import admin
 
 from portfolio.models import (
     AccountValuation,
+    BenchmarkClose,
     BrokerageAccount,
     BrokerConnection,
     HoldingSnapshot,
@@ -121,3 +122,11 @@ class HoldingSnapshotAdmin(ReadOnlyAdmin):
     )
     search_fields = ("security__ticker", "security__name", "valuation__account__name")
     date_hierarchy = "valuation__valuation_date"
+
+
+@admin.register(BenchmarkClose)
+class BenchmarkCloseAdmin(ReadOnlyAdmin):
+    list_display = ("session_date", "symbol", "close")
+    list_filter = ("symbol",)
+    ordering = ("-session_date", "symbol")
+    date_hierarchy = "session_date"

@@ -1,19 +1,21 @@
-// Draw the sample equity chart and handle the dashboard's date shortcuts.
 const chart = document.querySelector("#equity-chart");
+const chartStatus = document.querySelector("#equity-chart-status");
 const startInput = document.querySelector("#start-date");
 const endInput = document.querySelector("#end-date");
+const currencyInput = document.querySelector("#equity-currency");
+const comparisonInput = document.querySelector("#compare-sp500");
+const benchmarkLevels = JSON.parse(
+    document.querySelector("#sp500-benchmark-data").textContent
+);
 const rangeButtons = [...document.querySelectorAll("[data-range]")];
-const seriesButtons = [...document.querySelectorAll("[data-series]")];
+const equityPoints = JSON.parse(
+    document.querySelector("#equity-snapshot-data").textContent
+);
 
-const sampleSeries = {
-    equity: [108500, 109800, 105200, 103500, 107900, 111300,
-        113600, 112100, 116400, 108100, 112800, 118300,
-        121600, 119200, 127500, 124800, 128450.32],
-    returns: [0, 1.1, -1.6, -3.2, -1.1, 1.9, 3.5, 2.7, 5.1,
-        0.8, 3.2, 6.9, 8.4, 7.3, 11.9, 10.5, 12.8],
-};
-
-let selectedSeries = "equity";
+if (equityPoints.length) {
+    startInput.value = equityPoints[0].date;
+    endInput.value = equityPoints[equityPoints.length - 1].date;
+}
 
 function setPressed(buttons, selected) {
     for (const button of buttons) {
@@ -24,7 +26,9 @@ function setPressed(buttons, selected) {
 function dateForRange(endDate, range) {
     const start = new Date(`${endDate}T12:00:00Z`);
 
-    if (range === "1W") {
+    if (range === "1D") {
+        start.setUTCDate(start.getUTCDate() - 1);
+    } else if (range === "1W") {
         start.setUTCDate(start.getUTCDate() - 7);
     } else {
         const months = { "1M": 1, "1Y": 12, "3Y": 36, "5Y": 60 };
@@ -42,7 +46,280 @@ function dateForRange(endDate, range) {
     return start.toISOString().slice(0, 10);
 }
 
+function updateSnapshotMetrics(snapshots, currency) {
+    const pnlTile = document.querySelector("#metric-period-pnl");
+    const returnTile = document.querySelector("#metric-period-return");
+    pnlTile.textContent = "Unavailable";
+    returnTile.textContent = "Unavailable";
+
+    // The first displayed snapshot is the baseline.
+    const intervals = snapshots.slice(1);
+    if (!currency || !intervals.length) return;
+
+    if (intervals.some((point) => point.pending_cash_flow?.[currency])) {
+        pnlTile.textContent = "Pending";
+        returnTile.textContent = "Pending";
+        return;
+    }
+
+    const pnlValues = intervals.map((point) => point.daily_pnl[currency]);
+    if (pnlValues.every((value) => value != null)) {
+        const pnl = pnlValues.reduce((sum, value) => sum + Number(value), 0);
+        pnlTile.textContent = new Intl.NumberFormat("en-US", {
+            style: "currency",
+            currency,
+            signDisplay: "exceptZero",
+        }).format(pnl);
+    }
+
+    const returns = intervals.map((point) => point.daily_return[currency]);
+    if (returns.every((value) => value != null)) {
+        const growth = returns.reduce((factor, value) => factor * (1 + Number(value)), 1);
+        returnTile.textContent = new Intl.NumberFormat("en-US", {
+            style: "percent",
+            maximumFractionDigits: 2,
+            signDisplay: "exceptZero",
+        }).format(growth - 1);
+    }
+}
+
+function mean(values) {
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function calculateBeta(points) {
+    if (points.length < 3) return null;
+
+    const portfolioReturns = [];
+    const benchmarkReturns = [];
+
+    for (let index = 1; index < points.length; index += 1) {
+        const previous = points[index - 1];
+        const current = points[index];
+        if (previous.value <= 0 || previous.benchmark <= 0) return null;
+
+        portfolioReturns.push(current.value / previous.value - 1);
+        benchmarkReturns.push(current.benchmark / previous.benchmark - 1);
+    }
+
+    const portfolioMean = mean(portfolioReturns);
+    const benchmarkMean = mean(benchmarkReturns);
+    let crossProducts = 0;
+    let benchmarkSquares = 0;
+
+    for (let index = 0; index < benchmarkReturns.length; index += 1) {
+        const benchmarkDifference = benchmarkReturns[index] - benchmarkMean;
+        crossProducts += (portfolioReturns[index] - portfolioMean) * benchmarkDifference;
+        benchmarkSquares += benchmarkDifference ** 2;
+    }
+
+    return benchmarkSquares > 0 ? crossProducts / benchmarkSquares : null;
+}
+
+function updateSnapshotRiskMetrics(snapshots, currency) {
+    const sharpeTile = document.querySelector("#metric-sharpe");
+    const drawdownTile = document.querySelector("#metric-drawdown");
+    const volatilityTile = document.querySelector("#metric-volatility");
+
+    for (const tile of [sharpeTile, drawdownTile, volatilityTile]) {
+        tile.textContent = "Unavailable";
+    }
+
+    if (!currency || snapshots.length < 2) return;
+
+    // The first displayed snapshot is the baseline for the selected period.
+    const intervals = snapshots.slice(1);
+    if (intervals.some((point) => point.pending_cash_flow?.[currency])) {
+        for (const tile of [sharpeTile, drawdownTile, volatilityTile]) {
+            tile.textContent = "Pending";
+        }
+        return;
+    }
+
+    const dailyReturns = intervals.map((point) => point.daily_return[currency]);
+    if (dailyReturns.some((value) => value == null)) return;
+
+    const returns = dailyReturns.map(Number);
+    if (returns.some((value) => !Number.isFinite(value))) return;
+
+    const percent = new Intl.NumberFormat("en-US", {
+        style: "percent",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+
+    // A cumulative index tracks drawdown while portfolio equity stays nonnegative.
+    if (returns.every((value) => value >= -1)) {
+        let value = 1;
+        let peak = 1;
+        let maxDrawdown = 0;
+
+        for (const dailyReturn of returns) {
+            value *= 1 + dailyReturn;
+            peak = Math.max(peak, value);
+            maxDrawdown = Math.min(maxDrawdown, value / peak - 1);
+        }
+
+        drawdownTile.textContent = percent.format(maxDrawdown);
+    }
+
+    if (returns.length < 2) return;
+
+    function sampleVolatility(values) {
+        const average = mean(values);
+        const squaredDeviations = values.reduce(
+            (sum, value) => sum + (value - average) ** 2,
+            0
+        );
+        return Math.sqrt(squaredDeviations / (values.length - 1));
+    }
+
+    const annualization = Math.sqrt(365);
+    volatilityTile.textContent = percent.format(sampleVolatility(returns) * annualization);
+
+    if (currency !== "USD") return;
+
+    const rates = intervals.map((point) => point.sofr_daily_return);
+    if (rates.some((rate) => !Number.isFinite(rate))) return;
+
+    const excessReturns = returns.map((value, index) => value - rates[index]);
+    const excessVolatility = sampleVolatility(excessReturns);
+    if (excessVolatility > 0) {
+        sharpeTile.textContent = (
+            mean(excessReturns) / excessVolatility * annualization
+        ).toFixed(2);
+    }
+}
+
+function comparisonPoints(snapshots, startDate, endDate) {
+    const matches = [];
+    let lastSession = "";
+
+    snapshots.forEach((snapshot, index) => {
+        const session = snapshot.market_session;
+        if (!session || (startDate && session < startDate) || (endDate && session > endDate)) return;
+        const level = Number(benchmarkLevels[session]);
+
+        if (session > lastSession && Number.isFinite(level) && level > 0) {
+            matches.push({ index, session, level, estimated: snapshot.estimated_market_session });
+            lastSession = session;
+        }
+    });
+
+    if (matches.length < 2) return [];
+
+    const baseline = matches[0];
+    const last = matches[matches.length - 1];
+    const portfolioValues = new Map([[baseline.index, 100]]);
+    let value = 100;
+
+    // Compound each intervening return, including any weekend snapshots.
+    for (let index = baseline.index + 1; index <= last.index; index += 1) {
+        const dailyReturn = snapshots[index].daily_return.USD;
+        if (dailyReturn == null) return [];
+
+        const dailyFactor = 1 + Number(dailyReturn);
+        if (!Number.isFinite(dailyFactor) || dailyFactor < 0) return [];
+
+        value *= dailyFactor;
+        portfolioValues.set(index, value);
+    }
+
+    return matches.map(({ index, session, level, estimated }) => ({
+        estimated,
+        snapshotIndex: index,
+        date: session,
+        time: Date.parse(session),
+        value: portfolioValues.get(index),
+        benchmark: 100 * level / baseline.level,
+    }));
+}
+
+function comparisonSeries(snapshots, baseline, startDate, endDate) {
+    const portfolio = [{ date: baseline.date, time: baseline.time, value: 100 }];
+    let value = 100;
+
+    for (const snapshot of snapshots.slice(baseline.snapshotIndex + 1)) {
+        const dailyReturn = snapshot.daily_return.USD;
+        if (dailyReturn == null) break;
+
+        const factor = 1 + Number(dailyReturn);
+        if (!Number.isFinite(factor) || factor < 0) break;
+
+        value *= factor;
+        const date = snapshot.market_session || snapshot.date;
+        if (date <= portfolio[portfolio.length - 1].date || date > endDate) continue;
+        portfolio.push({ date, time: Date.parse(date), value });
+    }
+
+    const baselineLevel = Number(benchmarkLevels[baseline.date]);
+    const benchmark = Object.entries(benchmarkLevels)
+        .filter(([date, level]) =>
+            date >= startDate && date <= endDate &&
+            Number.isFinite(Number(level)) && Number(level) > 0
+        )
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, level]) => ({
+            date,
+            time: Date.parse(date),
+            value: 100 * Number(level) / baselineLevel,
+        }));
+
+    return { portfolio, benchmark };
+}
+
 function drawChart() {
+    const currency = currencyInput?.value;
+    const snapshots = equityPoints.filter(({ date, equity }) =>
+        (!startInput.value || date >= startInput.value) &&
+        (!endInput.value || date <= endInput.value) &&
+        equity[currency] != null
+    );
+
+    const flowStatus = document.querySelector("#cash-flow-status");
+    flowStatus.hidden = !snapshots.slice(1).some((point) => point.pending_cash_flow?.[currency]);
+
+    updateSnapshotMetrics(snapshots, currency);
+    updateSnapshotRiskMetrics(snapshots, currency);
+
+    const startDate = startInput.value || snapshots[0]?.date;
+    const endDate = endInput.value || snapshots[snapshots.length - 1]?.date;
+    const matchedPoints = currency === "USD"
+        ? comparisonPoints(snapshots, startDate, endDate)
+        : [];
+    const beta = calculateBeta(matchedPoints);
+    const estimated = matchedPoints.some((point) => point.estimated);
+    document.querySelector("#metric-beta-label").textContent =
+        Number.isFinite(beta) && estimated ? "Portfolio beta (estimated)" : "Portfolio beta";
+    document.querySelector("#metric-beta").textContent =
+        Number.isFinite(beta) ? beta.toFixed(2) : "Unavailable";
+
+    const comparisonRequested = comparisonInput.checked;
+    const compare = comparisonRequested && matchedPoints.length >= 2;
+    const series = compare
+        ? comparisonSeries(snapshots, matchedPoints[0], startDate, endDate)
+        : null;
+    const points = series?.portfolio ?? snapshots.map(({ date, equity }) => ({
+        date,
+        time: Date.parse(date),
+        value: Number(equity[currency]),
+    }));
+    const benchmarkPoints = series?.benchmark ?? [];
+
+    if (compare) {
+        chartStatus.textContent = "";
+    } else if (comparisonRequested && points.length) {
+        chartStatus.textContent = "S&P 500 comparison unavailable. Showing account value.";
+    } else {
+        chartStatus.textContent = points.length
+            ? ""
+            : "No complete equity snapshots in this date range.";
+    }
+    chart.setAttribute(
+        "aria-label",
+        compare ? "Portfolio and S&P 500 total return comparison" : "Account value from saved snapshots"
+    );
+
     const width = chart.clientWidth;
     const height = chart.clientHeight;
     if (width < 100 || height === 0) return;
@@ -50,59 +327,101 @@ function drawChart() {
     const scale = window.devicePixelRatio || 1;
     chart.width = width * scale;
     chart.height = height * scale;
-
     const context = chart.getContext("2d");
     context.scale(scale, scale);
+    if (!points.length) return;
+
+    const first = points[0];
+    const last = points[points.length - 1];
+    const values = [...points, ...benchmarkPoints].map(({ value }) => value);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const padding = Math.max((high - low) * 0.1, Math.abs(high) * 0.005, 1);
+    const min = low - padding;
+    const max = high + padding;
+    const tickFormat = new Intl.NumberFormat("en-US", compare
+        ? { maximumFractionDigits: 1 }
+        : { style: "currency", currency, maximumFractionDigits: 0 });
+
     context.font = "12px system-ui";
     context.textBaseline = "middle";
-
-    const values = sampleSeries[selectedSeries];
-    const isEquity = selectedSeries === "equity";
-    const min = isEquity ? 100000 : -5;
-    const max = isEquity ? 135000 : 15;
-    const left = 72;
+    const left = Math.max(
+        context.measureText(tickFormat.format(min)).width,
+        context.measureText(tickFormat.format(max)).width
+    ) + 12;
     const right = width - 12;
     const top = 12;
-    const bottom = height - 30;
-    const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
-    const ticks = isEquity
-        ? [100000, 110000, 120000, 130000]
-        : [-5, 0, 5, 10, 15];
+    const bottom = height - 28;
+    const axisStartDate = startInput.value || first.date;
+    const axisEndDate = endInput.value || last.date;
+    const axisStart = Date.parse(axisStartDate);
+    const axisEnd = Date.parse(axisEndDate);
 
-    for (const tick of ticks) {
-        context.strokeStyle = "#d9dfd8";
+    const x = (time) => axisStart === axisEnd
+        ? (left + right) / 2
+        : left + ((time - axisStart) / (axisEnd - axisStart)) * (right - left);
+    const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
+
+    context.fillStyle = "#5c6962";
+    context.strokeStyle = "#d9dfd8";
+    for (let index = 0; index <= 4; index += 1) {
+        const tick = min + (max - min) * index / 4;
         context.beginPath();
         context.moveTo(left, y(tick));
         context.lineTo(right, y(tick));
         context.stroke();
-
-        context.fillStyle = "#5c6962";
-        context.fillText(isEquity ? `$${tick.toLocaleString("en-US")}` : `${tick}%`, 0, y(tick));
+        context.fillText(tickFormat.format(tick), 0, y(tick));
     }
 
-    const points = values.map((value, index) => [
-        left + index / (values.length - 1) * (right - left),
-        y(value),
-    ]);
-
-    context.beginPath();
-    context.moveTo(left, bottom);
-    for (const [x, pointY] of points) context.lineTo(x, pointY);
-    context.lineTo(right, bottom);
-    context.closePath();
-    context.fillStyle = "rgba(20, 84, 64, 0.13)";
-    context.fill();
-
-    context.beginPath();
-    context.moveTo(...points[0]);
-    for (const point of points.slice(1)) context.lineTo(...point);
-    context.lineWidth = 2;
     context.strokeStyle = "#145440";
+    context.lineWidth = 2;
+    context.beginPath();
+    points.forEach((point, index) => {
+        const previous = points[index - 1];
+        // Split the line where a daily snapshot is missing.
+        if (!previous || (!compare && point.time - previous.time > 86_400_000)) {
+            context.moveTo(x(point.time), y(point.value));
+        } else {
+            context.lineTo(x(point.time), y(point.value));
+        }
+    });
     context.stroke();
 
-    chart.setAttribute("aria-label", isEquity
-        ? "Sample account value over time"
-        : "Sample cash-flow-adjusted return over time");
+    if (benchmarkPoints.length) {
+        context.beginPath();
+        context.strokeStyle = "#3667a6";
+        benchmarkPoints.forEach(({ time, value }, index) => {
+            const pointX = x(time);
+            const pointY = y(value);
+            if (index === 0) context.moveTo(pointX, pointY);
+            else context.lineTo(pointX, pointY);
+        });
+        context.stroke();
+    }
+
+    context.fillStyle = "#145440";
+    for (const point of points) {
+        context.beginPath();
+        context.arc(x(point.time), y(point.value), 3, 0, Math.PI * 2);
+        context.fill();
+    }
+
+    context.fillStyle = "#5c6962";
+    context.fillText(axisStartDate, left, bottom + 16);
+    if (axisStartDate !== axisEndDate) {
+        context.textAlign = "right";
+        context.fillText(axisEndDate, right, bottom + 16);
+    }
+
+    if (!compare) {
+        const latestValue = new Intl.NumberFormat(
+            "en-US", { style: "currency", currency }
+        ).format(last.value);
+        chart.setAttribute(
+            "aria-label",
+            `Account value from ${first.date} to ${last.date}. Latest value: ${latestValue}.`
+        );
+    }
 }
 
 for (const button of rangeButtons) {
@@ -110,20 +429,19 @@ for (const button of rangeButtons) {
         if (!endInput.value) return;
         startInput.value = dateForRange(endInput.value, button.dataset.range);
         setPressed(rangeButtons, button);
+        drawChart();
     });
 }
 
 for (const input of [startInput, endInput]) {
-    input.addEventListener("change", () => setPressed(rangeButtons, null));
-}
-
-for (const button of seriesButtons) {
-    button.addEventListener("click", () => {
-        selectedSeries = button.dataset.series;
-        setPressed(seriesButtons, button);
+    input.addEventListener("change", () => {
+        setPressed(rangeButtons, null);
         drawChart();
     });
 }
+
+currencyInput?.addEventListener("change", drawChart);
+comparisonInput.addEventListener("change", drawChart);
 
 // Open Plaid Link and send its temporary public token to Django.
 const plaidForm = document.querySelector("#plaid-link-form");
@@ -202,3 +520,77 @@ if (plaidForm) {
 
 new ResizeObserver(drawChart).observe(chart);
 drawChart();
+function setupSectorCharts() {
+    const colors = ["#146450", "#ce8032", "#426eaa", "#a14868", "#699843", "#7753a3",
+        "#178b9a", "#bc5741", "#998336", "#57747b", "#b778a3", "#439878"];
+    for (const layout of document.querySelectorAll(".sector-layout")) {
+        const items = [...layout.querySelectorAll("[data-index]")];
+        for (const item of items) {
+            const index = Number(item.dataset.index);
+            item.style.setProperty("--sector", colors[index] ?? `hsl(${index * 137.5} 45% 42%)`);
+            item.addEventListener("pointerenter", () => {
+                for (const other of items) other.classList.toggle("highlight", other.dataset.index === item.dataset.index);
+            });
+            item.addEventListener("pointerleave", () => {
+                for (const other of items) other.classList.remove("highlight");
+            });
+        }
+    }
+}
+
+function setupHoldings(panel) {
+    const search = panel.querySelector("input");
+    if (!search) return;
+    const asset = panel.querySelector("[data-asset-filter]");
+    const sector = panel.querySelector("[data-sector-filter]");
+    const tables = [...panel.querySelectorAll("table")];
+
+    function filter() {
+        const query = search.value.trim().toLowerCase();
+        let count = 0;
+        for (const table of tables) {
+            const before = count;
+            for (const row of table.tBodies[0].rows) {
+                const text = row.cells[0].textContent + " " + row.cells[1].textContent;
+                row.hidden = !text.toLowerCase().includes(query) ||
+                    (asset.value !== "" && asset.value !== row.dataset.asset) ||
+                    (sector.value !== "" && sector.value !== row.dataset.sector);
+                if (!row.hidden) count++;
+            }
+            table.parentElement.hidden = count === before;
+        }
+        panel.querySelector("[data-count]").textContent = count + (count === 1 ? " position" : " positions");
+        panel.querySelector("[data-empty]").hidden = count !== 0;
+    }
+    panel.addEventListener("input", filter);
+    filter();
+
+    for (const table of tables) {
+        const body = table.tBodies[0];
+        const headers = [...table.tHead.rows[0].cells];
+        headers.forEach((header, index) => {
+            const button = document.createElement("button");
+            button.textContent = header.textContent;
+            header.replaceChildren(button);
+            button.addEventListener("click", () => {
+                const ascending = header.getAttribute("aria-sort") !== "ascending";
+                headers.forEach((cell) => cell.removeAttribute("aria-sort"));
+                header.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+                const rows = [...body.rows].sort((left, right) => {
+                    const a = left.cells[index], b = right.cells[index];
+                    if (a.dataset.value === "" || b.dataset.value === "") {
+                        return Number(a.dataset.value === "") - Number(b.dataset.value === "");
+                    }
+                    const delta = a.hasAttribute("data-value")
+                        ? Number(a.dataset.value) - Number(b.dataset.value)
+                        : a.textContent.localeCompare(b.textContent);
+                    return ascending ? delta : -delta;
+                });
+                body.append(...rows);
+            });
+        });
+    }
+}
+
+setupSectorCharts();
+setupHoldings(document.querySelector("#holdings"));

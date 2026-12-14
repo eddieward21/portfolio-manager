@@ -3,6 +3,7 @@
 import requests
 from cryptography.fernet import Fernet
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 
 
 SANDBOX_URL = "https://sandbox.plaid.com"
@@ -79,6 +80,53 @@ def fetch_institution_name(institution_id):
 
 def fetch_holdings(access_token):
     return _post("/investments/holdings/get", access_token=access_token)
+
+def investments_last_updated_at(access_token):
+    result = _post("/item/get", access_token=access_token)
+    if (result.get("item") or {}).get("error"):
+        return None
+    investments = (result.get("status") or {}).get("investments") or {}
+    updated_at = investments.get("last_successful_update")
+    return parse_datetime(updated_at) if updated_at else None
+
+
+def fetch_investment_transactions(access_token, start_date, end_date, account_ids):
+    transactions = []
+    securities = {}
+    covered_accounts = None
+    total = None
+    seen = set()
+
+    while True:
+        page = _post(
+            "/investments/transactions/get",
+            access_token=access_token,
+            start_date=start_date.isoformat(),
+            end_date=end_date.isoformat(),
+            options={
+                "account_ids": account_ids, "count": 100, "offset": len(transactions),
+            },
+        )
+        batch = page["investment_transactions"]
+        page_total = page["total_investment_transactions"]
+        page_ids = {row["investment_transaction_id"] for row in batch}
+        if (total is not None and page_total != total) or seen & page_ids or len(page_ids) != len(batch):
+            raise PlaidError("Plaid transaction history changed during pagination. Retry the sync.")
+        total = page_total
+        seen.update(page_ids)
+        transactions.extend(batch)
+        securities.update({
+            security["security_id"]: security for security in page["securities"]
+        })
+        page_accounts = {account["account_id"] for account in page.get("accounts", [])}
+        covered_accounts = (
+            page_accounts if covered_accounts is None else covered_accounts & page_accounts
+        )
+        if len(transactions) == total:
+            return transactions, securities, covered_accounts
+        if not batch or len(transactions) > total:
+            raise PlaidError("Plaid returned an incomplete transaction page.")
+
 
 def token_cipher():
     try:

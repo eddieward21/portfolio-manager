@@ -1,0 +1,18 @@
+<section aria-labelledby="news-title" id="company-news" data-url="{% url 'news_company_data' %}">
+    <h2 id="news-title">News</h2>
+    <p data-news-empty hidden>No saved companies match these filters.</p>
+    {% for symbol in symbols %}
+        <section class="panel" data-news-symbol="{{ symbol }}">
+            <div class="section-heading">
+                <h3>{{ symbol }}</h3>
+                <small class="muted" data-news-count></small>
+            </div>
+            <p data-news-status role="status">Waiting to load…</p>
+            <ul id="articles-{{ forloop.counter }}" data-news-articles hidden></ul>
+            <button type="button" data-news-toggle aria-expanded="false"
+                    aria-controls="articles-{{ forloop.counter }}" hidden></button>
+        </section>
+    {% empty %}
+        <p>Add companies in <a href="#research">Research</a> to see their news.</p>
+    {% endfor %}
+</section>

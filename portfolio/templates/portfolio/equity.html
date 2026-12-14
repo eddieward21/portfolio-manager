@@ -1,0 +1,240 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Equity</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'portfolio/equity_chart.css' %}">
+    <script src="{% static 'portfolio/equity_indicators.js' %}" defer></script>
+    <script src="{% static 'portfolio/research_chart.js' %}?v=ibkr-bars" defer></script>
+    <script src="{% static 'portfolio/research_rows.js' %}?v=company-filter" defer></script>
+    <script src="{% static 'portfolio/research_search.js' %}" defer></script>
+    <script src="{% static 'portfolio/research_remove.js' %}" defer></script>
+    <script src="{% static 'portfolio/news.js' %}?v=expand-news" defer></script>
+    <link rel="stylesheet" href="{% static 'portfolio/market_overview.css' %}">
+    <script src="{% static 'portfolio/market_overview.js' %}" defer></script>
+    <style>
+        #company-news { display: grid; gap: 16px; }
+        #company-news h3 { margin: 0; }
+        #company-news li { overflow-wrap: anywhere; }
+        [data-news-toggle]:not([hidden]) {
+            display: block;
+            margin: 0 auto;
+            color: var(--green);
+            font-weight: 600;
+        }
+        [data-news-toggle]:hover { background: #edf3ed; }
+        #research, #company-news { scroll-margin-top: 16px; }
+        .research-page {
+            width: calc(100% - 2rem);
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        #research {
+            display: flex;
+            flex-direction: column;
+            max-height: 45dvh;
+            overflow: auto;
+        }
+
+        .research-table-scroll {
+            min-height: min(9rem, 30dvh);
+            overflow: auto;
+        }
+
+        .research-table-scroll thead th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: var(--surface);
+        }
+
+        .research-ticker-actions { display: inline-flex; align-items: center; gap: 0.35rem; }
+        .research-remove { padding: 0.1rem 0.4rem; line-height: 1.15; }
+        #research-remove-dialog { max-width: calc(100% - 2rem); color: inherit; }
+        #research-remove-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+        .research-search-controls { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.5rem; }
+        .research-search-controls input, .research-search-controls select { max-width: 100%; }
+        .research-ticker {
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: var(--green);
+            text-decoration: underline;
+        }
+        .research-ticker[aria-expanded="true"] { text-decoration-thickness: 2px; }
+        .research-ticker:hover { text-decoration-thickness: 2px; }
+        #research-price-chart { max-width: 100%; }
+        #research-price-chart[hidden] { display: none; }
+
+        .research-quote {
+            display: flex;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 0.4rem 0.75rem;
+            margin-top: 0.75rem;
+        }
+
+        .research-quote[hidden] { display: none; }
+        .research-quote strong { font-size: 1.75rem; }
+        .research-quote small { flex-basis: 100%; }
+    </style>
+</head>
+<body>
+    <header class="site-header">
+        <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
+        <nav aria-label="Pages">
+            <a href="{% url 'dashboard' %}">Overview</a>
+            <a href="{% url 'equity' %}" aria-current="page">Equity</a>
+            <a href="{% url 'bonds' %}">Bonds</a>
+        </nav>
+        <form method="post" action="{% url 'account_logout' %}">
+            {% csrf_token %}
+            <button type="submit">Sign out</button>
+        </form>
+    </header>
+    <main class="dashboard research-page">
+        <div class="section-heading">
+            <h1>Equity</h1>
+            <nav class="button-group" aria-label="Equity sections">
+                <a href="#research">Research</a>
+                <a href="#company-news">News</a>
+            </nav>
+        </div>
+        <section class="panel market-overview" aria-label="IBKR market overview"
+                 data-url="{% url 'equity_market_overview' %}">
+            {% for symbol, label in market_indices %}
+                <div class="market-index" data-market-index="{{ symbol }}">
+                    <div>
+                        <span class="market-label">{{ label }}</span>
+                        <strong data-level>—</strong>
+                    </div>
+                    <div class="market-move">
+                        <strong data-change>—</strong>
+                        <small data-source>Connecting…</small>
+                    </div>
+                </div>
+            {% endfor %}
+            <div class="market-footer">
+                <span>IBKR · Change vs. previous close</span>
+                <span data-market-status role="status">Connecting…</span>
+            </div>
+        </section>
+        <section class="panel" aria-labelledby="add-company-title">
+            <h2 id="add-company-title">Add company</h2>
+            <form method="post" action="{% url 'equity' %}"
+                  id="research-search" data-url="{% url 'research_search' %}">
+                {% csrf_token %}
+                <label for="research-search-input">Company or ticker</label>
+                <div class="research-search-controls">
+                    <input id="research-search-input" type="search" maxlength="80"
+                           placeholder="e.g. JPMorgan or JPM" autocomplete="off"
+                           aria-describedby="research-search-status">
+                    <select id="research-search-results" name="symbol" aria-label="Matching companies"
+                            required hidden disabled></select>
+                    <button type="submit" disabled>Add company</button>
+                </div>
+                <p id="research-search-status" class="muted" role="status"></p>
+                {{ form.symbol.errors }}
+            </form>
+        </section>
+        <section class="panel" id="research" aria-labelledby="research-title">
+            <h2 id="research-title">Research</h2>
+            <div class="research-search-controls">
+                <label for="company-filter">Search</label>
+                <input id="company-filter" type="search" placeholder="Company or ticker"
+                       autocomplete="off"{% if not rows %} disabled{% endif %}>
+                <label for="sector-filter">Sector</label>
+                <select id="sector-filter" disabled>
+                    <option value="">All sectors</option>
+                </select>
+            </div>
+            <p class="muted" role="status" data-research-empty hidden>No companies match these filters.</p>
+            {% if rows %}
+                <div class="table-scroll research-table-scroll" role="region" aria-label="Stock research metrics" tabindex="0">
+                    <table data-company-data-url="{% url 'research_company_data' %}">
+                        <thead>
+                            <tr>
+                                <th scope="col">Ticker</th>
+                                <th scope="col">Company</th>
+                                <th scope="col">Sector</th>
+                                {% for label in columns %}<th scope="col">{{ label }}</th>{% endfor %}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                                <tr data-sector="{{ row.sector }}"{% if row.needs_data %} data-load-ticker="{{ row.symbol }}"{% endif %}>
+                                    <th scope="row">
+                                        <span class="research-ticker-actions">
+                                            {% if row.saved %}
+                                                <button type="button" class="research-remove"
+                                                        data-remove-ticker="{{ row.symbol }}"
+                                                        data-remove-url="{% url 'remove_research_company' row.symbol %}"
+                                                        aria-label="Remove {{ row.symbol }} from Research">×</button>
+                                            {% endif %}
+                                            <button type="button" class="research-ticker"
+                                                    data-chart-symbol="{{ row.symbol }}" data-saved="{{ row.saved|yesno:'true,false' }}" aria-expanded="false"
+                                                    aria-controls="research-chart"
+                                                    aria-label="Toggle price chart for {{ row.symbol }}">{{ row.symbol }}</button>
+                                        </span>
+                                        {% if row.needs_data %}<small class="muted" data-row-status>Loading…</small>{% endif %}
+                                        {% if not row.saved %}<small class="muted">Preview</small>{% endif %}
+                                    </th>
+                                    <td data-company-name>{{ row.company_name|default:"—" }}</td>
+                                    <td data-sector-name>{{ row.sector|default:"—" }}</td>
+                                    {% for cell in row.cells %}<td data-research-metric>{{ cell }}</td>{% endfor %}
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="muted">Add a company above to start your research.</p>
+            {% endif %}
+        </section>
+        {% if rows %}
+        <section id="research-chart" class="panel" data-live-url="{% url 'equity_live_data' %}" hidden data-url="{% url 'research_price_history' %}">
+            <div class="section-heading">
+                <h2 id="research-chart-title">Price history</h2>
+                <span id="chart-source" hidden></span>
+            </div>
+            <div class="button-group" role="group" aria-label="Price history range">
+                {% for range in chart_ranges %}
+                    <button type="button" data-research-range="{{ range }}"
+                            aria-pressed="{% if range == '1D' %}true{% else %}false{% endif %}">{{ range }}</button>
+                {% endfor %}
+            </div>
+            <p id="research-chart-status" class="muted" role="status" hidden></p>
+            <div id="research-chart-summary" class="research-quote" aria-live="polite" aria-atomic="true" hidden>
+                <strong id="research-chart-price"></strong>
+                <span id="research-chart-change"></span>
+                <small id="research-chart-dates" class="muted"></small>
+            </div>
+            <div id="intraday-tools" hidden>
+                <div class="button-group" role="group" aria-label="Five-minute chart indicators">
+                    <button type="button" data-indicator="sma50" aria-pressed="false">SMA 50</button>
+                    <button type="button" data-indicator="sma200" aria-pressed="false">SMA 200</button>
+                    <button type="button" data-indicator="vwap" aria-pressed="false">VWAP</button>
+                    <button type="button" data-indicator="volume" aria-pressed="true">VOL</button>
+                </div>
+                <p id="bar-info" class="muted"></p>
+            </div>
+            <canvas id="research-price-chart" role="img" aria-label="Price history" hidden></canvas>
+        </section>
+        {% endif %}
+        {% include "portfolio/news.html" with symbols=symbols only %}
+    </main>
+    <dialog id="research-remove-dialog" class="panel" aria-labelledby="research-remove-title"
+            aria-describedby="research-remove-message">
+        <h2 id="research-remove-title">Remove company?</h2>
+        <p id="research-remove-message"></p>
+        <form method="post" id="research-remove-form">
+            {% csrf_token %}
+            <button type="button" id="research-remove-cancel" autofocus>Cancel</button>
+            <button type="submit">Remove</button>
+        </form>
+    </dialog>
+</body>
+</html>

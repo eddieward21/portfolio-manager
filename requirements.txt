@@ -4,3 +4,8 @@ django-allauth[socialaccount]
 python-dotenv
 requests
 cryptography
+yfinance>=1.8.0
+exchange-calendars>=4.11,<5
+ib_async>=2.2,<4; python_version >= "3.11"
+QuantLib>=1.40,<2; python_version >= "3.11"
+redis>=5,<8
