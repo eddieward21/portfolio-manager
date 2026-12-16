@@ -1,2 +1,5 @@
 .env
 .secrets/
+.portfolio-worker.lock
+staticfiles/
+.ci-venv/

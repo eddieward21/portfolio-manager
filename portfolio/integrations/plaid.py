@@ -90,7 +90,7 @@ def investments_last_updated_at(access_token):
     return parse_datetime(updated_at) if updated_at else None
 
 
-def fetch_investment_transactions(access_token, start_date, end_date, account_ids):
+def fetch_investment_transactions(access_token, start_date, end_date, account_ids, *, before_page=None):
     transactions = []
     securities = {}
     covered_accounts = None
@@ -98,6 +98,8 @@ def fetch_investment_transactions(access_token, start_date, end_date, account_id
     seen = set()
 
     while True:
+        if before_page:
+            before_page()
         page = _post(
             "/investments/transactions/get",
             access_token=access_token,

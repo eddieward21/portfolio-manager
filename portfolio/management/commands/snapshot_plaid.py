@@ -20,6 +20,14 @@ from portfolio.models import (
 NEW_YORK = ZoneInfo("America/New_York")
 
 
+def connection_queryset():
+    return BrokerConnection.objects.filter(
+        provider=BrokerConnection.Provider.PLAID,
+        status=BrokerConnection.Status.ACTIVE,
+        owner__isnull=False,
+    ).order_by("pk")
+
+
 def decimal_value(value):
     amount = Decimal(str(value))
     if not amount.is_finite():
@@ -76,6 +84,7 @@ def save_snapshots(connection_id, payload, observed_at, *, midnight_date=None, m
         ):
             continue
 
+        manual_flow = existing.net_external_flow if existing and not existing.plaid_flow_reconciled else None
         valuation, _ = AccountValuation.objects.update_or_create(
             account=account,
             valuation_date=valuation_date,
@@ -86,7 +95,7 @@ def save_snapshots(connection_id, payload, observed_at, *, midnight_date=None, m
                 "is_midnight_snapshot": midnight_date is not None,
                 "net_equity": decimal_value(current),
                 "cash_value": None,
-                "net_external_flow": None,
+                "net_external_flow": manual_flow,
                 "plaid_flow_reconciled": False,
                 "status": AccountValuation.Status.PROVISIONAL,
             },
@@ -151,41 +160,31 @@ class Command(BaseCommand):
         if options["midnight"]:
             midnight_date = timezone.localdate(timezone=NEW_YORK) - timedelta(days=1)
 
-        connections = BrokerConnection.objects.filter(
-            provider=BrokerConnection.Provider.PLAID,
-            status=BrokerConnection.Status.ACTIVE,
-            owner__isnull=False,
-        ).only("encrypted_access_token")
+        def capture(connection, token):
+            payload = plaid.fetch_holdings(token)
+            return save_snapshots(connection.pk, payload, timezone.now(), midnight_date=midnight_date), 0
 
-        try:
-            cipher = plaid.token_cipher()
-        except plaid.PlaidError as exc:
-            raise CommandError(str(exc)) from exc
-
-        saved = 0
-        failed = 0
-        for connection in connections.iterator():
-            try:
-                access_token = cipher.decrypt(
-                    connection.encrypted_access_token.encode()
-                ).decode()
-                payload = plaid.fetch_holdings(access_token)
-                saved += save_snapshots(
-                    connection.pk, payload, timezone.now(), midnight_date=midnight_date,
-                )
-            except (
-                plaid.PlaidError,
-                InvalidToken,
-                InvalidOperation,
-                KeyError,
-                TypeError,
-                ValueError,
-            ) as exc:
-                failed += 1
-                self.stderr.write(
-                    f"Connection {connection.pk} failed ({type(exc).__name__})."
-                )
-
+        saved, _ = run_connections(self, capture)
         self.stdout.write(f"Saved {saved} account snapshot(s).")
-        if failed:
-            raise CommandError(f"{failed} Plaid connection(s) failed.")
+
+
+def run_connections(command, action):
+    """Manual jobs report a failed Item without skipping other brokerages."""
+    try:
+        cipher = plaid.token_cipher()
+    except plaid.PlaidError as exc:
+        raise CommandError(str(exc)) from exc
+
+    saved = changed = failed = 0
+    for connection in connection_queryset().prefetch_related("accounts"):
+        try:
+            token = cipher.decrypt(connection.encrypted_access_token.encode()).decode()
+            count, reconciled = action(connection, token)
+            saved += count
+            changed += reconciled
+        except (plaid.PlaidError, InvalidToken, InvalidOperation, KeyError, TypeError, ValueError) as exc:
+            failed += 1
+            command.stderr.write(f"Connection {connection.pk} failed ({type(exc).__name__}).")
+    if failed:
+        raise CommandError(f"{failed} Plaid connection(s) failed.")
+    return saved, changed

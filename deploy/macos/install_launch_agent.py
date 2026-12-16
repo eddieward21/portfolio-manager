@@ -11,8 +11,9 @@ def main():
     directory = Path(__file__).resolve().parent
     config = plistlib.loads((directory / "com.eddie.portfolio-midnight.plist").read_bytes())
     config["ProgramArguments"] = [
-        sys.executable, "-B", str(directory / "run_portfolio_job.py"),
+        sys.executable, "-Bu", str(directory.parents[1] / "manage.py"), "stream_portfolio",
     ]
+    config["WorkingDirectory"] = str(directory.parents[1])
     log = Path.home() / "Library" / "Logs" / "portfolio-midnight.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     config["StandardOutPath"] = str(log)

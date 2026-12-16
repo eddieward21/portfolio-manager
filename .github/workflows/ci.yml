@@ -1,27 +1,71 @@
-name: Django authentication tests
+name: Django CI and Deploy to Windows Laptop
 
 on:
   push:
-    branches:
-      - '**'
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: portfolio-manager-windows
+  cancel-in-progress: false
+
 jobs:
-  auth-tests:
-    runs-on: ubuntu-latest
+  test-and-deploy:
+    runs-on: [self-hosted, Windows]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      APP_DIR: 'C:\apps\portfolio-manager'
+      SERVICE_NAME: PortfolioManagerDjango
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
           cache: pip
 
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+      - name: Install isolated test dependencies
+        run: |
+          python -m venv .ci-venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.ci-venv\Scripts\python.exe -m pip install -r requirements.txt
 
-      - name: Run Plaid, Google OAuth, and Account Snapshot tests
-        run: python manage.py test portfolio.tests --verbosity 2
+      - name: Run portfolio tests
+        run: .\.ci-venv\Scripts\python.exe manage.py test portfolio.tests --verbosity 2
+
+      - name: Sync code to persistent app directory
+        run: |
+          Get-Command nssm.exe -ErrorAction Stop | Out-Null
+          Get-Service -Name $env:SERVICE_NAME -ErrorAction Stop | Out-Null
+          New-Item -ItemType Directory -Force -Path $env:APP_DIR | Out-Null
+          robocopy.exe $env:GITHUB_WORKSPACE $env:APP_DIR /E /R:2 /W:2 /XD .git .github .ci-venv .venv venv __pycache__ _work .market-data-cache .secrets staticfiles media logs /XF .env .env.* *.sqlite3* *.pyc *.lock
+          if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with code $LASTEXITCODE" }
+          exit 0
+
+      - name: Install app dependencies and prepare Django
+        run: |
+          Set-Location -LiteralPath $env:APP_DIR
+          $python = '.\.venv\Scripts\python.exe'
+          if (-not (Test-Path $python)) {
+            python -m venv .venv
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $python -m pip install -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python manage.py migrate --noinput
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python manage.py collectstatic --noinput
+
+      - name: Restart Django web service
+        run: |
+          nssm.exe restart $env:SERVICE_NAME
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $service = Get-Service -Name $env:SERVICE_NAME
+          $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))

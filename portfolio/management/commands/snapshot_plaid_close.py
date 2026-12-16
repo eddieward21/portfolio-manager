@@ -8,18 +8,10 @@ from django.utils import timezone
 
 from portfolio.integrations import plaid
 from portfolio.market_calendar import NEW_YORK, market_close
-from portfolio.models import AccountValuation, BenchmarkClose, BrokerageAccount, BrokerConnection
+from portfolio.models import AccountValuation, BenchmarkClose, BrokerageAccount
 
-from .snapshot_plaid import decimal_value, save_snapshots
+from .snapshot_plaid import connection_queryset, decimal_value, save_snapshots
 from .sync_sp500 import SYMBOL
-
-
-def connection_queryset():
-    return BrokerConnection.objects.filter(
-        provider=BrokerConnection.Provider.PLAID,
-        status=BrokerConnection.Status.ACTIVE,
-        owner__isnull=False,
-    ).order_by("pk")
 
 
 def holdings_ready(payload, session, expected_accounts):
@@ -112,31 +104,33 @@ class Command(BaseCommand):
                 self.stderr.write(f"Connection {connection.pk}: close sync pending ({type(exc).__name__}).")
                 return
 
-        with transaction.atomic():
-            locked = list(connection_queryset().select_for_update())
-            if {row.pk: row.encrypted_access_token for row in locked} != credentials:
-                self.stdout.write("Linked accounts changed during the sync. Will retry.")
-                return
-            if timezone.localdate(timezone=NEW_YORK) != session:
-                self.stdout.write(f"The retry window for {session} ended before the fetch completed.")
-                return
-
-            saved = 0
-            for connection in locked:
-                payload, observed_at = collected[connection.pk]
-                account_ids = {row["account_id"] for row in payload["accounts"] if row["type"] == "investment"}
-                pending_accounts = connection.accounts.filter(is_active=True).exclude(provider_account_id__in=account_ids)
-                if pending_accounts.exists():
-                    raise CommandError("Linked accounts changed during the sync. Will retry.")
-                saved += save_snapshots(
-                    connection.pk, payload, observed_at, market_close_date=session,
-                )
-
-            refreshed_accounts = BrokerageAccount.objects.filter(connection__in=locked, is_active=True)
-            complete_count = AccountValuation.objects.filter(
-                account__in=refreshed_accounts, valuation_date=session, market_session=session,
-            ).count()
-            if complete_count != refreshed_accounts.count():
-                raise CommandError("A preserved valuation has no matching market session. No close was saved.")
-
+        saved = save_close(session, collected, credentials)
         self.stdout.write(f"Saved {saved} estimated closing valuation(s) for {session}.")
+
+
+def save_close(session, collected, credentials):
+    with transaction.atomic():
+        locked = list(connection_queryset().select_for_update())
+        if {row.pk: row.encrypted_access_token for row in locked} != credentials:
+            raise CommandError("Linked accounts changed during the sync. Will retry.")
+        if timezone.localdate(timezone=NEW_YORK) != session:
+            raise CommandError("The session ended during the fetch.")
+
+        saved = 0
+        for connection in locked:
+            payload, observed_at = collected[connection.pk]
+            account_ids = {row["account_id"] for row in payload["accounts"] if row["type"] == "investment"}
+            pending_accounts = connection.accounts.filter(is_active=True).exclude(provider_account_id__in=account_ids)
+            if pending_accounts.exists():
+                raise CommandError("Linked accounts changed during the sync. Will retry.")
+            saved += save_snapshots(
+                connection.pk, payload, observed_at, market_close_date=session,
+            )
+
+        refreshed_accounts = BrokerageAccount.objects.filter(connection__in=locked, is_active=True)
+        complete_count = AccountValuation.objects.filter(
+            account__in=refreshed_accounts, valuation_date=session, market_session=session,
+        ).count()
+        if complete_count != refreshed_accounts.count():
+            raise CommandError("A preserved valuation has no matching market session. No close was saved.")
+    return saved

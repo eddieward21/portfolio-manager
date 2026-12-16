@@ -1,16 +1,16 @@
 from collections import defaultdict
 from datetime import date, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from cryptography.fernet import InvalidToken
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
 from portfolio.integrations import plaid
 from portfolio.models import AccountValuation, BrokerConnection, InvestmentTransaction, Security
 
+from .snapshot_plaid import run_connections
 
 NEW_YORK = ZoneInfo("America/New_York")
 EXTERNAL_CASH = {"deposit", "withdrawal", "contribution", "distribution", "transfer"}
@@ -225,7 +225,7 @@ def reconcile_flows(accounts, rows, first_date, last_date, updated_at):
 
 @transaction.atomic
 def save_and_reconcile(connection_id, access_token_ciphertext, rows, securities,
-                       covered_ids, first_date, last_date, updated_at):
+                       covered_ids, first_date, last_date, updated_at, *, import_activity=True):
     connection = BrokerConnection.objects.select_for_update().get(pk=connection_id)
     if (connection.status != BrokerConnection.Status.ACTIVE
             or connection.owner_id is None
@@ -235,7 +235,7 @@ def save_and_reconcile(connection_id, access_token_ciphertext, rows, securities,
         account.provider_account_id: account
         for account in connection.accounts.filter(is_active=True)
     }
-    saved = save_activity(accounts, rows, securities)
+    saved = save_activity(accounts, rows, securities) if import_activity else 0
     covered = {key: account for key, account in accounts.items() if key in covered_ids}
     changed = reconcile_flows(covered, rows, first_date, last_date, updated_at)
     return saved, changed
@@ -248,50 +248,22 @@ class Command(BaseCommand):
         end_date = timezone.localdate(timezone=NEW_YORK)
         start_date = end_date - timedelta(days=89)
         flow_start_date = end_date - timedelta(days=28)
-        connections = BrokerConnection.objects.filter(
-            provider=BrokerConnection.Provider.PLAID,
-            status=BrokerConnection.Status.ACTIVE,
-            owner__isnull=False,
-        ).prefetch_related("accounts")
 
-        try:
-            cipher = plaid.token_cipher()
-        except plaid.PlaidError as exc:
-            raise CommandError(str(exc)) from exc
-
-        saved = changed = failed = 0
-        for connection in connections:
-            account_ids = [
-                account.provider_account_id for account in connection.accounts.all()
-                if account.is_active
-            ]
-            if not account_ids:
-                continue
-
+        def sync(connection, token):
+            ids = [a.provider_account_id for a in connection.accounts.all() if a.is_active]
+            if not ids:
+                return 0, 0
             try:
-                access_token = cipher.decrypt(connection.encrypted_access_token.encode()).decode()
-                try:
-                    updated_at = plaid.investments_last_updated_at(access_token)
-                except plaid.PlaidError:
-                    updated_at = None
-                    self.stderr.write(
-                        f"Connection {connection.pk}: Plaid update status unavailable."
-                    )
-                rows, securities, covered_ids = plaid.fetch_investment_transactions(
-                    access_token, start_date, end_date, account_ids,
-                )
-                imported, reconciled = save_and_reconcile(
-                    connection.pk, connection.encrypted_access_token, rows, securities,
-                    covered_ids, flow_start_date, end_date, updated_at,
-                )
-                saved += imported
-                changed += reconciled
-            except (plaid.PlaidError, InvalidToken, InvalidOperation,
-                    KeyError, TypeError, ValueError) as exc:
-                failed += 1
-                self.stderr.write(f"Connection {connection.pk} failed ({type(exc).__name__}).")
+                updated_at = plaid.investments_last_updated_at(token)
+            except plaid.PlaidError:
+                updated_at = None
+                self.stderr.write(f"Connection {connection.pk}: Plaid update status unavailable.")
+            rows, securities, covered = plaid.fetch_investment_transactions(token, start_date, end_date, ids)
+            return save_and_reconcile(
+                connection.pk, connection.encrypted_access_token, rows, securities,
+                covered, flow_start_date, end_date, updated_at,
+            )
 
+        saved, changed = run_connections(self, sync)
         self.stdout.write(f"Saved or updated {saved} investment transaction(s).")
         self.stdout.write(f"Updated cash flows on {changed} snapshot(s).")
-        if failed:
-            raise CommandError(f"{failed} Plaid connection(s) failed.")
