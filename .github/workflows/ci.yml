@@ -42,7 +42,6 @@ jobs:
 
       - name: Sync code to persistent app directory
         run: |
-          Get-Command nssm.exe -ErrorAction Stop | Out-Null
           Get-Service -Name $env:SERVICE_NAME -ErrorAction Stop | Out-Null
           New-Item -ItemType Directory -Force -Path $env:APP_DIR | Out-Null
           robocopy.exe $env:GITHUB_WORKSPACE $env:APP_DIR /E /R:2 /W:2 /XD .git .github .ci-venv .venv venv __pycache__ _work .market-data-cache .secrets staticfiles media logs /XF .env .env.* *.sqlite3* *.pyc *.lock
@@ -65,7 +64,6 @@ jobs:
 
       - name: Restart Django web service
         run: |
-          nssm.exe restart $env:SERVICE_NAME
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Restart-Service -Name $env:SERVICE_NAME -ErrorAction Stop
           $service = Get-Service -Name $env:SERVICE_NAME
           $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
