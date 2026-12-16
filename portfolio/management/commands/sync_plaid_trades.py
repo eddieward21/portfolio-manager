@@ -133,7 +133,7 @@ def posting_cutoff(valuation):
     return None
 
 
-def activity_by_date(rows, accounts):
+def activity_by_date(rows, accounts, securities):
     events = defaultdict(list)
     ids = [row["investment_transaction_id"] for row in rows]
     canceled = set(
@@ -155,7 +155,13 @@ def activity_by_date(rows, accounts):
                 or (subtype in {"withdrawal", "distribution"} and amount > 0)
                 or (subtype == "transfer" and amount != 0)
             )
-            if valid_sign and not row.get("security_id") and row.get("iso_currency_code") == account.currency:
+            security_id = row.get("security_id")
+            security = securities.get(security_id, {})
+            cash_transfer = not security_id or (
+                security.get("type") == "cash"
+                and security.get("iso_currency_code") == account.currency
+            )
+            if valid_sign and cash_transfer and row.get("iso_currency_code") == account.currency:
                 value = -amount
             else:
                 value = None
@@ -169,7 +175,7 @@ def activity_by_date(rows, accounts):
     return events
 
 
-def reconcile_flows(accounts, rows, first_date, last_date, updated_at):
+def reconcile_flows(accounts, rows, securities, first_date, last_date, updated_at):
     if updated_at is None or timezone.is_naive(updated_at):
         return 0
 
@@ -177,7 +183,7 @@ def reconcile_flows(accounts, rows, first_date, last_date, updated_at):
     # Plaid's initial asynchronous Investments history load.
     # The current day is provisional and can be revised by a later sync.
     covered_through = min(last_date, updated_at.astimezone(NEW_YORK).date())
-    events = activity_by_date(rows, accounts)
+    events = activity_by_date(rows, accounts, securities)
     valuations = AccountValuation.objects.filter(
         account__in=accounts.values(), valuation_date__range=(first_date, covered_through),
     ).order_by("account_id", "valuation_date")
@@ -237,7 +243,7 @@ def save_and_reconcile(connection_id, access_token_ciphertext, rows, securities,
     }
     saved = save_activity(accounts, rows, securities) if import_activity else 0
     covered = {key: account for key, account in accounts.items() if key in covered_ids}
-    changed = reconcile_flows(covered, rows, first_date, last_date, updated_at)
+    changed = reconcile_flows(covered, rows, securities, first_date, last_date, updated_at)
     return saved, changed
 
 

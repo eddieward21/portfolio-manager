@@ -50,13 +50,13 @@ class PlaidFlowTests(TestCase):
                     net_equity=1000,
                 )
 
-    def sync(self, rows, *, updated_at=REFRESHED, covered=("first", "second"), today=TODAY):
+    def sync(self, rows, *, securities=None, updated_at=REFRESHED, covered=("first", "second"), today=TODAY):
         command = "portfolio.management.commands.sync_plaid_trades"
         with (
             patch(f"{command}.timezone.localdate", return_value=today),
             patch.object(plaid, "investments_last_updated_at", return_value=updated_at),
             patch.object(plaid, "fetch_investment_transactions",
-                         return_value=(rows, {}, set(covered))),
+                         return_value=(rows, securities or {}, set(covered))),
         ):
             call_command("sync_plaid_trades", stdout=StringIO(), stderr=StringIO())
 
@@ -76,6 +76,21 @@ class PlaidFlowTests(TestCase):
         self.assertEqual(self.flow("first"), Decimal("325"))
         self.assertEqual(self.flow("second"), Decimal("100"))
         self.assertEqual(InvestmentTransaction.objects.count(), 6)
+
+    def test_cash_security_transfer_requires_matching_currency(self):
+        transfer = activity("in", "first", "transfer", -250, "transfer", security_id="usd")
+        cash = {"type": "cash", "iso_currency_code": "USD", "ticker_symbol": "CUR:USD"}
+        self.sync([transfer], securities={"usd": cash})
+        self.assertEqual(self.flow("first"), Decimal("250"))
+        self.sync([{**transfer, "amount": 250}], securities={"usd": cash})
+        self.assertEqual(self.flow("first"), Decimal("-250"))
+        for details in ({}, {"type": "cash"}, {**cash, "type": "equity"},
+                        {**cash, "iso_currency_code": "EUR"}):
+            with self.subTest(details=details):
+                self.sync([transfer], securities={"usd": details} if details else {})
+                self.assertIsNone(self.flow("first"))
+        self.sync([{**transfer, "iso_currency_code": "EUR"}], securities={"usd": cash})
+        self.assertIsNone(self.flow("first"))
 
     def test_late_activity_and_cancellation_replace_previous_values(self):
         self.sync([])
