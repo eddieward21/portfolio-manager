@@ -19,7 +19,7 @@ jobs:
         shell: powershell
     env:
       APP_DIR: 'C:\apps\portfolio-manager'
-      SERVICE_NAME: PortfolioManagerDjango
+      TASK_NAME: PortfolioManagerDjango
 
     steps:
       - uses: actions/checkout@v6
@@ -35,14 +35,13 @@ jobs:
         run: |
           python -m venv .ci-venv
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\.ci-venv\Scripts\python.exe -m pip install -r requirements.txt
+          .\.ci-venv\Scripts\python.exe -m pip install -r requirements.txt "waitress>=3,<4"
 
       - name: Run portfolio tests
         run: .\.ci-venv\Scripts\python.exe manage.py test portfolio.tests --verbosity 2
 
       - name: Sync code to persistent app directory
         run: |
-          Get-Service -Name $env:SERVICE_NAME -ErrorAction Stop | Out-Null
           New-Item -ItemType Directory -Force -Path $env:APP_DIR | Out-Null
           robocopy.exe $env:GITHUB_WORKSPACE $env:APP_DIR /E /R:2 /W:2 /XD .git .github .ci-venv .venv venv __pycache__ _work .market-data-cache .secrets staticfiles media logs /XF .env .env.* *.sqlite3* *.pyc *.lock
           if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with code $LASTEXITCODE" }
@@ -56,14 +55,50 @@ jobs:
             python -m venv .venv
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          & $python -m pip install -r requirements.txt
+          & $python -m pip install -r requirements.txt "waitress>=3,<4"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python manage.py migrate --noinput
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python manage.py collectstatic --noinput
 
-      - name: Restart Django web service
+      - name: Register and start Django with Windows Task Scheduler
         run: |
-          Restart-Service -Name $env:SERVICE_NAME -ErrorAction Stop
-          $service = Get-Service -Name $env:SERVICE_NAME
-          $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+          $name = $env:TASK_NAME
+          $python = Join-Path $env:APP_DIR '.venv\Scripts\python.exe'
+          $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+          if ($identity.IsSystem) {
+            throw 'Use a non-SYSTEM runner account for the Django task.'
+          }
+          if ($identity.User.Value -in @('S-1-5-19', 'S-1-5-20')) {
+            $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType ServiceAccount
+            $trigger = New-ScheduledTaskTrigger -AtStartup
+          } else {
+            $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
+          }
+          $action = New-ScheduledTaskAction -Execute $python -WorkingDirectory $env:APP_DIR `
+            -Argument '-m waitress --listen=127.0.0.1:8000 config.wsgi:application'
+          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
+            -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+            -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+          $existing = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+          if ($existing -and $existing.State -eq 'Running') {
+            Stop-ScheduledTask -InputObject $existing -ErrorAction Stop
+          }
+          Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action `
+            -Trigger $trigger -Settings $settings -Principal $principal -Force -ErrorAction Stop | Out-Null
+          Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+
+          $deadline = (Get-Date).AddSeconds(45)
+          do {
+            Start-Sleep -Seconds 2
+            $task = Get-ScheduledTask -TaskName $name -TaskPath '\'
+            if ($task.State -eq 'Running') {
+              try {
+                $response = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri 'http://127.0.0.1:8000/dashboard/'
+                if ($response.StatusCode -eq 200) { exit 0 }
+              } catch { Write-Host $_.Exception.Message }
+            }
+          } while ((Get-Date) -lt $deadline)
+          $info = Get-ScheduledTaskInfo -TaskName $name -TaskPath '\'
+          throw "Django did not respond. Task state: $($task.State), result: $($info.LastTaskResult)"
