@@ -61,6 +61,44 @@ def switch(current, target):
         old.unlink()
 
 
+def link_legacy_task(current):
+    """Keep the original task paths stable, including its Python interpreter."""
+    root = current.parent
+    backup_dir = root / "before-versioned-deploy"
+    backup_dir.mkdir(exist_ok=True)
+    if backup_dir.is_junction() or backup_dir.is_symlink():
+        raise RuntimeError("Expected a local backup directory")
+    changes = []
+    try:
+        for name in (".venv", "config", "portfolio"):
+            path, target, saved = root / name, current / name, backup_dir / name
+            if not target.is_dir():
+                raise RuntimeError(f"Missing release directory: {target}")
+            if path.is_junction() or path.is_symlink():
+                if not path.samefile(target):
+                    raise RuntimeError(f"Unexpected link: {path}")
+                continue
+            if path.exists():
+                if not path.is_dir() or os.path.lexists(saved):
+                    raise RuntimeError(f"Cannot preserve original directory: {path}")
+                path.rename(saved)
+            else:
+                saved = None
+            changes.append((path, saved))
+            junction(path, target)
+            if not path.samefile(target):
+                raise RuntimeError(f"Incorrect link: {path}")
+    except Exception:
+        for path, saved in reversed(changes):
+            if path.is_junction():
+                path.rmdir()
+            elif path.is_symlink():
+                path.unlink()
+            if saved:
+                saved.rename(path)
+        raise
+
+
 def prune(root, active):
     verified = [p for p in (root / "releases").iterdir()
                 if RELEASE_ID.fullmatch(p.name) and not p.is_junction() and not p.is_symlink()
@@ -74,8 +112,16 @@ def prune(root, active):
 
 
 def task(mode, current):
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                    "-File", Path(__file__).with_name("task.ps1"), mode, current], check=True)
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", Path(__file__).with_name("task.ps1"), mode, current],
+        check=True, text=True, stdout=subprocess.PIPE if mode == "prepare" else None,
+    )
+    if mode == "prepare":
+        layout = result.stdout.strip()
+        if layout not in {"legacy", "current"}:
+            raise RuntimeError("Unknown scheduled task layout")
+        return layout
 
 
 def run_django(release, *args):
@@ -97,7 +143,9 @@ def activate(root, version, rollback):
         if not db.is_file() or schema(db) != json.loads(marker.read_text())["schema"]:
             raise RuntimeError("Database schema differs. Rollback blocked before stopping Django.")
         run_django(release, "migrate", "--check")
+        layout = task("prepare", current)
     else:
+        layout = task("prepare", current)
         shutil.copytree(SOURCE, release, ignore=shutil.ignore_patterns("wheels", "__pycache__"))
         (release / ".deployed").touch()
         subprocess.run([sys.executable, "-m", "venv", release / ".venv"], check=True)
@@ -107,11 +155,12 @@ def activate(root, version, rollback):
     run_django(release, "check")
     if not rollback and db.exists():
         backup(db, root / "backups" / f"before-{version}.sqlite3")
-    task("prepare", current)
     task("stop", current)
     if not rollback:
         run_django(release, "migrate", "--noinput")
     switch(current, release)
+    if layout == "legacy":
+        link_legacy_task(current)
     task("start", current)
     if not rollback:
         marker.write_text(json.dumps({"sha": os.environ["GITHUB_SHA"], "schema": schema(db)}))

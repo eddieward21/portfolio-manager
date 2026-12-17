@@ -26,3 +26,19 @@ stock chart is open. Each tile displays the feed mode returned by IBKR. Hover
 to see the quote timestamp or, when unavailable, its receipt time. The USD
 Index uses the NYBOT DX cash index. Missing permissions can leave individual
 tiles unavailable. Cached quotes retain their timestamps when the feed stops.
+
+## Windows deployment
+
+The existing PortfolioManagerDjango task must run
+`.venv\Scripts\python.exe -m waitress --listen=127.0.0.1:8000 config.wsgi:application`
+from either `C:\apps\portfolio-manager` or its `current` directory.
+The runner needs file access and permission to read, stop and start the task.
+
+For an original root task, the first deployment moves the old `.venv`, `config`
+and `portfolio` folders into `before-versioned-deploy` and creates directory
+junctions through `current`. Keep this backup. The database, cache and .env
+stay at the root. The task definition is unchanged.
+
+Push to main to deploy. To switch back, use Actions → Rollback Portfolio Manager
+on main and enter a verified local release ID (for example `14-1`).
+An incompatible database schema blocks rollback before the running app stops.

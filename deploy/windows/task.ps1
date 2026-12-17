@@ -1,9 +1,8 @@
 param([ValidateSet('prepare','stop','start')][string]$Mode, [string]$AppDir)
 $ErrorActionPreference = 'Stop'
 $name = 'PortfolioManagerDjango'
-$python = Join-Path $AppDir '.venv\Scripts\python.exe'
 if ($Mode -eq 'stop') {
-    $existing = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+    $existing = Get-ScheduledTask -TaskName $name -TaskPath '\'
     if ($existing -and $existing.State -eq 'Running') {
         Stop-ScheduledTask -InputObject $existing
         $deadline = (Get-Date).AddSeconds(30)
@@ -15,40 +14,21 @@ if ($Mode -eq 'stop') {
     exit 0
 }
 if ($Mode -eq 'prepare') {
-  $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-  if ($identity.IsSystem) {
-    throw 'Use a non-SYSTEM runner account for the Django task.'
-  }
-  $action = New-ScheduledTaskAction -Execute $python -WorkingDirectory $AppDir `
-    -Argument '-m waitress --listen=127.0.0.1:8000 config.wsgi:application'
-  $existing = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
-  Write-Host "Preparing $name as $($identity.Name)"
-  if ($existing) {
-    if ($existing.State -eq 'Disabled') { throw "$name is disabled." }
+    $existing = Get-ScheduledTask -TaskName $name -TaskPath '\'
     $actions = @($existing.Actions)
-    if ($actions.Count -ne 1) { throw "Unexpected actions for $name. Check Task Scheduler." }
-    $old = $actions[0]
-    if ($old.Execute -eq $python -and $old.WorkingDirectory -eq $AppDir -and $old.Arguments -eq $action.Arguments) {
-      Write-Host 'Reusing configured task.'
-      exit 0
+    if ($existing.State -eq 'Disabled' -or $actions.Count -ne 1 -or
+        $actions[0].Arguments -ne '-m waitress --listen=127.0.0.1:8000 config.wsgi:application') {
+        throw "Expected one enabled Waitress action for $name."
     }
-    # First migration from the old app path. Preserve the task identity and triggers.
-    Set-ScheduledTask -TaskName $name -TaskPath '\' -Action $action | Out-Null
-    exit 0
-  }
-  if ($identity.User.Value -in @('S-1-5-19', 'S-1-5-20')) {
-    $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType ServiceAccount
-    $trigger = New-ScheduledTaskTrigger -AtStartup
-  } else {
-    $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
-  }
-  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-  Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action `
-    -Trigger $trigger -Settings $settings -Principal $principal -ErrorAction Stop | Out-Null
-  exit 0
+    $root = Split-Path -Parent $AppDir
+    foreach ($dir in @($AppDir, $root)) {
+        $python = Join-Path $dir '.venv\Scripts\python.exe'
+        if ($actions[0].Execute -eq $python -and $actions[0].WorkingDirectory -eq $dir) {
+            if ($dir -eq $root) { Write-Output 'legacy' } else { Write-Output 'current' }
+            exit 0
+        }
+    }
+    throw "Unexpected executable or working directory for $name. Check its scheduled action."
 }
 Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
 

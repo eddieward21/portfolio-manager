@@ -1,5 +1,7 @@
 import json
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -50,6 +52,81 @@ class ReleaseTests(unittest.TestCase):
                 release.activate(self.root, "1-1", True)
         task.assert_called_once_with("prepare", self.current)
         self.assertTrue(self.current.samefile(self.active))
+
+    def legacy_layout(self):
+        self.names = (".venv", "config", "portfolio")
+        for directory in (self.root, self.active, self.target):
+            for name in self.names:
+                folder = directory / name
+                folder.mkdir()
+                (folder / "version").write_text(directory.name)
+
+    @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
+    def test_legacy_task_follows_switch_and_rollback(self):
+        self.legacy_layout()
+        release.link_legacy_task(self.current)
+        with patch.object(release, "task", return_value="legacy"), patch.object(release, "run_django"):
+            release.activate(self.root, "1-1", True)
+        for name in self.names:
+            self.assertTrue((self.root / name).samefile(self.target / name))
+            original = self.root / "before-versioned-deploy" / name / "version"
+            self.assertEqual(original.read_text(), self.root.name)
+        release.switch(self.current, self.active)
+        for name in self.names:
+            self.assertTrue((self.root / name).samefile(self.active / name))
+
+    def test_fixed_task_path_loads_selected_python_and_modules(self):
+        self.legacy_layout()
+        for directory in (self.active, self.target):
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", directory / ".venv"], check=True)
+            for package in ("config", "portfolio"):
+                (directory / package / "__init__.py").write_text(f"version = {directory.name!r}")
+        release.link_legacy_task(self.current)
+        python = self.root / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        for directory in (self.active, self.target):
+            if directory == self.target:
+                release.switch(self.current, directory)
+            output = subprocess.check_output([
+                python, "-c", "import sys, config, portfolio; from pathlib import Path; "
+                "print(Path(sys.prefix).resolve().parent.name, config.version, portfolio.version)",
+            ], cwd=self.root, text=True)
+            self.assertEqual(output.split(), [directory.name] * 3)
+
+    def test_partial_junction_failure_restores_original_folders(self):
+        self.legacy_layout()
+        create = release.junction
+
+        def fail_second(path, target):
+            if path.name == "config":
+                raise PermissionError("locked")
+            create(path, target)
+
+        with patch.object(release, "junction", fail_second), self.assertRaises(PermissionError):
+            release.link_legacy_task(self.current)
+        for name in self.names:
+            self.assertEqual((self.root / name / "version").read_text(), self.root.name)
+
+    def test_existing_backup_is_never_replaced(self):
+        self.legacy_layout()
+        backup = self.root / "before-versioned-deploy" / "config"
+        backup.mkdir(parents=True)
+        with self.assertRaises(RuntimeError):
+            release.link_legacy_task(self.current)
+        self.assertTrue(backup.is_dir())
+        self.assertEqual((self.root / ".venv" / "version").read_text(), self.root.name)
+
+    def test_deploy_denied_before_install_or_shutdown(self):
+        with patch.object(release, "task", side_effect=PermissionError) as task:
+            with self.assertRaises(PermissionError):
+                release.activate(self.root, "3-1", False)
+        task.assert_called_once_with("prepare", self.current)
+        self.assertFalse((self.root / "releases" / "3-1").exists())
+        self.assertTrue(self.current.samefile(self.active))
+
+    def test_runner_cannot_register_or_reconfigure_task_via_task_script(self):
+        script = Path(__file__).with_name("task.ps1").read_text()
+        for command in ("Register-ScheduledTask", "Set-ScheduledTask", "SetSecurityDescriptor("):
+            self.assertNotIn(command, script)
 
     def test_unknown_and_incompatible_targets_do_not_stop_app(self):
         with closing(sqlite3.connect(self.db)) as conn:
