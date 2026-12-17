@@ -17,6 +17,8 @@ from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Deployed releases live in APP_DIR/releases/<id>. Preserve the existing laptop data.
+DATA_DIR = BASE_DIR.parents[1] if (BASE_DIR / ".deployed").is_file() else BASE_DIR
 
 
 # Quick-start development settings - unsuitable for production
@@ -94,7 +96,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': DATA_DIR / 'db.sqlite3',
     }
 }
 
@@ -140,7 +142,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(DATA_DIR / ".env")
 
 MARKET_DATA_REDIS_URL = os.getenv("MARKET_DATA_REDIS_URL")
 CACHES = {
@@ -148,7 +150,7 @@ CACHES = {
     "market_data": (
         {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": MARKET_DATA_REDIS_URL}
         if MARKET_DATA_REDIS_URL else
-        {"BACKEND": "django.core.cache.backends.filebased.FileBasedCache", "LOCATION": BASE_DIR / ".market-data-cache"}
+        {"BACKEND": "django.core.cache.backends.filebased.FileBasedCache", "LOCATION": DATA_DIR / ".market-data-cache"}
     ),
 }
 

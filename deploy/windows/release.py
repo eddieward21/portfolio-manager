@@ -1,0 +1,129 @@
+"""Install a tested release or select a previously verified local version."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+
+ROOT = Path(r"C:\apps\portfolio-manager")
+SOURCE = Path(__file__).resolve().parents[2]
+RELEASE_ID = re.compile(r"[0-9]+-[0-9]+")
+
+
+def schema(db):
+    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        ddl = conn.execute("SELECT type,name,sql FROM sqlite_master ORDER BY type,name").fetchall()
+        applied = conn.execute("SELECT app,name FROM django_migrations ORDER BY app,name").fetchall()
+    return hashlib.sha256(json.dumps([ddl, applied]).encode()).hexdigest()
+
+
+def backup(db, destination):
+    destination.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(db)) as source, closing(sqlite3.connect(destination)) as copy:
+        source.backup(copy)
+        if copy.execute("PRAGMA quick_check").fetchone() != ("ok",):
+            raise RuntimeError("SQLite backup failed verification")
+
+
+def junction(path, target):
+    if os.name == "nt":
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", path, target], check=True)
+    else:
+        path.symlink_to(target, target_is_directory=True)
+
+
+def switch(current, target):
+    # Stage first. Never delete the current directory or its contents.
+    staged = current.with_name("current.next")
+    old = current.with_name("current.previous")
+    if os.path.lexists(current) and not (current.is_junction() or current.is_symlink()):
+        raise RuntimeError("current is not a release link")
+    if os.path.lexists(old):
+        raise RuntimeError("Inspect current.previous before retrying")
+    junction(staged, target)
+    if os.path.lexists(current):
+        current.rename(old)
+    try:
+        staged.rename(current)
+    except OSError:
+        if os.path.lexists(old):
+            old.rename(current)
+        raise
+    if old.is_junction():
+        old.rmdir()
+    elif old.is_symlink():
+        old.unlink()
+
+
+def prune(root, active):
+    verified = [p for p in (root / "releases").iterdir()
+                if RELEASE_ID.fullmatch(p.name) and not p.is_junction() and not p.is_symlink()
+                and p != active and (p / "verified.json").is_file()]
+    verified.sort(key=lambda p: (p / "verified.json").stat().st_mtime, reverse=True)
+    for path in verified[4:]:
+        shutil.rmtree(path)
+    for path in (root / "backups").glob("before-*.sqlite3"):
+        if path.stat().st_mtime < time.time() - 30 * 86400:
+            path.unlink()
+
+
+def task(mode, current):
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", Path(__file__).with_name("task.ps1"), mode, current], check=True)
+
+
+def run_django(release, *args):
+    subprocess.run([release / ".venv/Scripts/python.exe", "manage.py", *args], cwd=release, check=True)
+
+
+def activate(root, version, rollback):
+    if not RELEASE_ID.fullmatch(version):
+        raise ValueError("Expected a release ID such as 103-1")
+    release = root / "releases" / version
+    current = root / "current"
+    db = root / "db.sqlite3"
+    marker = release / "verified.json"
+    python = release / ".venv/Scripts/python.exe"
+
+    if rollback:
+        if release.is_junction() or release.is_symlink() or not marker.is_file():
+            raise ValueError("Select a verified local release")
+        if not db.is_file() or schema(db) != json.loads(marker.read_text())["schema"]:
+            raise RuntimeError("Database schema differs. Rollback blocked before stopping Django.")
+        run_django(release, "migrate", "--check")
+    else:
+        shutil.copytree(SOURCE, release, ignore=shutil.ignore_patterns("wheels", "__pycache__"))
+        (release / ".deployed").touch()
+        subprocess.run([sys.executable, "-m", "venv", release / ".venv"], check=True)
+        subprocess.run([python, "-m", "pip", "install", "--no-index", "--find-links", SOURCE / "wheels",
+                        "-r", "requirements.txt", "waitress>=3,<4"], cwd=release, check=True)
+        run_django(release, "collectstatic", "--noinput")
+    run_django(release, "check")
+    if not rollback and db.exists():
+        backup(db, root / "backups" / f"before-{version}.sqlite3")
+    task("stop", current)
+    if not rollback:
+        run_django(release, "migrate", "--noinput")
+    switch(current, release)
+    task("start", current)
+    if not rollback:
+        marker.write_text(json.dumps({"sha": os.environ["GITHUB_SHA"], "schema": schema(db)}))
+        prune(root, release)
+    message = f"Active release **{version}** at commit {json.loads(marker.read_text())['sha']}"
+    print(message)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+            print(message, file=output)
+
+
+if __name__ == "__main__":
+    mode, version = sys.argv[1:]
+    if mode not in ("deploy", "rollback"):
+        raise ValueError(mode)
+    activate(ROOT, version, mode == "rollback")
