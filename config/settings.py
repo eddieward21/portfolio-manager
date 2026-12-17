@@ -36,6 +36,10 @@ ALLOWED_HOSTS = [
     "100.127.84.96",
 ]
 
+# The reverse proxy must strip client-supplied protocol headers and set its own.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+CSRF_TRUSTED_ORIGINS = ["https://ed-computer.tailaaf4c1.ts.net"]
+
 
 # Application definition
 
