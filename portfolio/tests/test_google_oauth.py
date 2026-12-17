@@ -37,6 +37,23 @@ def fake_google_profile(adapter, request, app, token, **kwargs):
     ACCOUNT_EMAIL_VERIFICATION="none",
 )
 class GoogleOAuthTests(TestCase):
+    def test_google_confirmation_uses_themed_page_and_requires_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        url = reverse("google_login") + "?next=/dashboard/"
+        response = client.get(url)
+        self.assertTemplateUsed(response, "socialaccount/login.html")
+        for text in ("Sign in with Google", "Continue with Google", "Simulated feed", "Back to sign in"):
+            self.assertContains(response, text)
+        self.assertNotContains(response, 'type="password"')
+        self.assertEqual(client.post(url).status_code, 403)
+        result = client.post(url, {"csrfmiddlewaretoken": client.cookies["csrftoken"].value})
+        self.assertEqual(urlsplit(result.url).hostname, "accounts.google.com")
+
+    def test_google_connection_is_distinct_from_sign_in(self):
+        page = self.client.get(reverse("google_login"), {"process": "connect"})
+        self.assertContains(page, "Connect Google")
+        self.assertContains(page, reverse("socialaccount_connections"))
+
     def start_sign_in(self):
         response = self.client.post(reverse("google_login"))
 
@@ -122,3 +139,29 @@ class GoogleOAuthTests(TestCase):
         token_exchange.assert_not_called()
         self.assertNotIn(SESSION_KEY, self.client.session)
         self.assertFalse(SocialAccount.objects.exists())
+
+class SignupTests(TestCase):
+    def test_signup_page_and_validation(self):
+        page = self.client.get(reverse("account_signup"))
+        self.assertTemplateUsed(page, "account/signup.html")
+        self.assertContains(page, reverse("google_login"))
+        self.assertContains(page, "Simulated feed")
+        invalid = self.client.post(reverse("account_signup"), {"email": "new@example.com", "password1": "123"})
+        self.assertContains(invalid, 'class="errorlist"')
+        self.assertNotIn(SESSION_KEY, self.client.session)
+
+    def test_email_signup(self):
+        response = self.client.post(reverse("account_signup"), {
+            "email": "new@example.com", "password1": "Peach-Bamboo-490!Sky",
+        })
+        self.assertRedirects(response, reverse("dashboard"), fetch_redirect_response=False)
+        self.assertIn(SESSION_KEY, self.client.session)
+
+    def test_login_uses_risk_preview_and_preserves_destination(self):
+        url = reverse("account_login")
+        response = self.client.get(url, {"next": "/equity/"})
+        self.assertTemplateUsed(response, "account/auth.html")
+        for text in ("Welcome back", "Simulated feed", reverse("account_reset_password"), reverse("google_login")):
+            self.assertContains(response, text)
+        self.assertContains(response, 'name="next" value="/equity/"')
+        self.assertNotContains(response, 'name="password1"')
