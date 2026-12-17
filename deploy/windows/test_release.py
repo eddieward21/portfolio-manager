@@ -37,12 +37,19 @@ class ReleaseTests(unittest.TestCase):
         # Keep real junction operations, mock only Django and Task Scheduler.
         with patch.object(release, "task") as task, patch.object(release, "run_django") as django:
             release.activate(self.root, "1-1", True)
-        self.assertEqual([c.args[0] for c in task.call_args_list], ["stop", "start"])
+        self.assertEqual([c.args[0] for c in task.call_args_list], ["prepare", "stop", "start"])
         self.assertEqual(django.call_args_list[0].args[1:], ("migrate", "--check"))
         self.assertTrue(self.current.samefile(self.target))
         self.assertTrue(self.active.is_dir())
         with closing(sqlite3.connect(self.db)) as conn:
             self.assertEqual(conn.execute("SELECT amount FROM holdings").fetchone(), (250,))
+
+    def test_task_access_denied_leaves_running_release_alone(self):
+        with patch.object(release, "task", side_effect=PermissionError) as task, patch.object(release, "run_django"):
+            with self.assertRaises(PermissionError):
+                release.activate(self.root, "1-1", True)
+        task.assert_called_once_with("prepare", self.current)
+        self.assertTrue(self.current.samefile(self.active))
 
     def test_unknown_and_incompatible_targets_do_not_stop_app(self):
         with closing(sqlite3.connect(self.db)) as conn:

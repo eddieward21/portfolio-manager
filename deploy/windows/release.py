@@ -107,6 +107,7 @@ def activate(root, version, rollback):
     run_django(release, "check")
     if not rollback and db.exists():
         backup(db, root / "backups" / f"before-{version}.sqlite3")
+    task("prepare", current)
     task("stop", current)
     if not rollback:
         run_django(release, "migrate", "--noinput")
