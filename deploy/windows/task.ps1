@@ -17,7 +17,7 @@ if ($Mode -eq 'prepare') {
     $existing = Get-ScheduledTask -TaskName $name -TaskPath '\'
     $actions = @($existing.Actions)
     if ($existing.State -eq 'Disabled' -or $actions.Count -ne 1 -or
-        $actions[0].Arguments -ne '-m waitress --listen=127.0.0.1:8000 config.wsgi:application') {
+        $actions[0].Arguments -ne '-m waitress --listen=127.0.0.1:8000 --trusted-proxy=127.0.0.1 --trusted-proxy-headers=x-forwarded-proto config.wsgi:application') {
         throw "Expected one enabled Waitress action for $name."
     }
     $root = Split-Path -Parent $AppDir
