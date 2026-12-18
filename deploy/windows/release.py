@@ -146,11 +146,14 @@ def activate(root, version, rollback):
         layout = task("prepare", current)
     else:
         layout = task("prepare", current)
+        config = os.environ.pop("PORTFOLIO_CONFIG")
         shutil.copytree(SOURCE, release, ignore=shutil.ignore_patterns("wheels", "__pycache__"))
         (release / ".deployed").touch()
         subprocess.run([sys.executable, "-m", "venv", release / ".venv"], check=True)
         subprocess.run([python, "-m", "pip", "install", "--no-index", "--find-links", SOURCE / "wheels",
                         "-r", "requirements.txt", "waitress>=3,<4"], cwd=release, check=True)
+        subprocess.run([python, Path(__file__).with_name("sync_env.py"), root / ".env"],
+                       input=config.encode("utf-8"), check=True)
         run_django(release, "collectstatic", "--noinput")
     run_django(release, "check")
     if not rollback and db.exists():

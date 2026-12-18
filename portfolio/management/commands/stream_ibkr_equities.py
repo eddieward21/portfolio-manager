@@ -27,8 +27,8 @@ class Command(BaseCommand):
     help = "Stream IBKR market indices and regular-session trades for equity charts."
 
     def add_arguments(self, parser):
-        parser.add_argument("--host", default=os.getenv("IBKR_GATEWAY_HOST", "127.0.0.1"))
-        parser.add_argument("--port", type=int, default=os.getenv("IBKR_GATEWAY_PORT", "4001"))
+        parser.add_argument("--host", default=os.getenv("IBKR_HOST") or os.getenv("IBKR_GATEWAY_HOST", "127.0.0.1"))
+        parser.add_argument("--port", type=int, default=os.getenv("IBKR_PORT") or os.getenv("IBKR_GATEWAY_PORT", "4001"))
         parser.add_argument("--client-id", type=int, default=os.getenv("IBKR_EQUITIES_CLIENT_ID", "72"))
 
     def handle(self, *args, **options):

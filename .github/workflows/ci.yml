@@ -61,17 +61,29 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: [self-hosted, Windows]
-    steps:
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.14'
-      - uses: actions/download-artifact@v4
-        with:
-          name: portfolio-${{ github.run_number }}-${{ github.sha }}
-          path: ${{ runner.temp }}/portfolio-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Install and activate tested release
-        shell: powershell
-        run: |
-          $source = "$env:RUNNER_TEMP\portfolio-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          python -B "$source\deploy\windows\release.py" deploy "$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
+    uses: ./.github/workflows/deploy-windows.yml
+    secrets:
+      runtime_config: >-
+        {
+        "FRED_API_KEY": ${{ toJSON(vars.FRED_API_KEY) }},
+        "GOOGLE_CLIENT_ID": ${{ toJSON(vars.GOOGLE_CLIENT_ID) }},
+        "GOOGLE_CLIENT_SECRET": ${{ toJSON(vars.GOOGLE_CLIENT_SECRET) }},
+        "IBKR_ACCOUNT": ${{ toJSON(vars.IBKR_ACCOUNT) }},
+        "IBKR_ALLOW_NON_PAPER_PORT": ${{ toJSON(vars.IBKR_ALLOW_NON_PAPER_PORT) }},
+        "IBKR_CLIENT_ID": ${{ toJSON(vars.IBKR_CLIENT_ID) }},
+        "IBKR_HOST": ${{ toJSON(vars.IBKR_HOST) }},
+        "IBKR_PORT": ${{ toJSON(vars.IBKR_PORT) }},
+        "IBKR_READONLY": ${{ toJSON(vars.IBKR_READONLY) }},
+        "PLAID_CLIENT_ID": ${{ toJSON(vars.PLAID_CLIENT_ID) }},
+        "PLAID_CLIENT_NAME": ${{ toJSON(vars.PLAID_CLIENT_NAME) }},
+        "PLAID_ENV": ${{ toJSON(vars.PLAID_ENV) }},
+        "PLAID_SECRET": ${{ toJSON(vars.PLAID_SECRET) }},
+        "PLAID_TOKEN_FILE": ${{ toJSON(vars.PLAID_TOKEN_FILE) }},
+        "PLAID_TOKEN_KEY": ${{ toJSON(vars.PLAID_TOKEN_KEY) }},
+        "PLAID_USER_ID": ${{ toJSON(vars.PLAID_USER_ID) }},
+        "SCHWAB_ACCOUNT_HASH": ${{ toJSON(vars.SCHWAB_ACCOUNT_HASH) }},
+        "SCHWAB_CLIENT_ID": ${{ toJSON(vars.SCHWAB_CLIENT_ID) }},
+        "SCHWAB_CLIENT_SECRET": ${{ toJSON(vars.SCHWAB_CLIENT_SECRET) }},
+        "SCHWAB_REDIRECT_URI": ${{ toJSON(vars.SCHWAB_REDIRECT_URI) }},
+        "SCHWAB_TOKEN_FILE": ${{ toJSON(vars.SCHWAB_TOKEN_FILE) }}
+        }

@@ -53,8 +53,8 @@ class Command(BaseCommand):
     help = "Publish read-only IBKR bond quotes and an indicative Treasury curve."
 
     def add_arguments(self, parser):
-        parser.add_argument("--host", default=os.getenv("IBKR_GATEWAY_HOST", "127.0.0.1"))
-        parser.add_argument("--port", type=int, default=os.getenv("IBKR_GATEWAY_PORT", "4002"))
+        parser.add_argument("--host", default=os.getenv("IBKR_HOST") or os.getenv("IBKR_GATEWAY_HOST", "127.0.0.1"))
+        parser.add_argument("--port", type=int, default=os.getenv("IBKR_PORT") or os.getenv("IBKR_GATEWAY_PORT", "4002"))
         parser.add_argument("--client-id", type=int, default=os.getenv("IBKR_BONDS_CLIENT_ID", "71"))
         parser.add_argument("--watchlist", default=os.getenv("IBKR_BONDS_WATCHLIST"))
 

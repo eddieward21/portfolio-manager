@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import release
 from package_release import package
+from sync_env import dotenv_values, sync
 
 
 class ReleaseTests(unittest.TestCase):
@@ -154,6 +155,27 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             release.switch(folder, self.target)
         self.assertTrue(folder.is_dir())
+
+    def test_env_sync_preserves_local_values_and_skips_unchanged_file(self):
+        path = self.root / ".env"
+        path.write_text("# local\nDB_HOST=localhost\nIBKR_PORT=4002\n")
+        values = {f"KEY_{i}": "example" for i in range(19)}
+        values.update(PLAID_TOKEN_KEY="dummy", IBKR_PORT="4001")
+        sync(path, values)
+        self.assertEqual(dotenv_values(path), dict(values, DB_HOST="localhost"))
+        self.assertIn("# local", path.read_text())
+        with patch("sync_env.set_key") as write:
+            sync(path, values)
+            write.assert_not_called()
+
+    def test_invalid_sync_leaves_env_untouched(self):
+        path = self.root / ".env"
+        path.write_text("PLAID_TOKEN_KEY=original")
+        values = {f"KEY_{i}": "example" for i in range(20)}
+        for key in ("", "changed"):
+            with self.assertRaises(ValueError):
+                sync(path, dict(values, PLAID_TOKEN_KEY=key))
+            self.assertEqual(path.read_text(), "PLAID_TOKEN_KEY=original")
 
     def test_packaging_excludes_runtime_data(self):
         for name in ("manage.py", "requirements.txt", ".env", "portfolio/private.sqlite3"):
