@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 from django.contrib.auth import get_user_model
 from django.core.cache import caches
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from portfolio.integrations import ibkr_equities as feeds
@@ -77,7 +77,7 @@ class CandleTests(SimpleTestCase):
     name: {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "test-equity-" + name}
     for name in ("default", "market_data")
 })
-class EquityFeedTests(TestCase):
+class EquityFeedTests(TransactionTestCase):
     def setUp(self):
         self.owner = get_user_model().objects.create_user(username="viewer")
         ResearchCompany.objects.create(owner=self.owner, ticker="JPM")

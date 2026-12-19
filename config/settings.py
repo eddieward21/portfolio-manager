@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Deployed releases live in APP_DIR/releases/<id>. Preserve the existing laptop data.
 DATA_DIR = BASE_DIR.parents[1] if (BASE_DIR / ".deployed").is_file() else BASE_DIR
+load_dotenv(DATA_DIR / ".env")
 
 
 # Quick-start development settings - unsuitable for production
@@ -94,12 +95,23 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': DATA_DIR / 'db.sqlite3',
-    }
-}
+DB_ENGINE = os.getenv("DB_ENGINE", "sqlite")
+if DB_ENGINE == "postgresql":
+    DATABASES = {"default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ["DB_NAME"],
+        "USER": os.environ["DB_USER"],
+        "PASSWORD": os.environ["DB_PASSWORD"],
+        "HOST": os.environ["DB_HOST"],
+        "PORT": os.environ["DB_PORT"],
+    }}
+elif DB_ENGINE in ("sqlite", "sqlite3"):
+    DATABASES = {"default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": DATA_DIR / "db.sqlite3",
+    }}
+else:
+    raise ValueError("DB_ENGINE must be postgresql, sqlite or sqlite3")
 
 
 # Password validation
@@ -143,7 +155,6 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-load_dotenv(DATA_DIR / ".env")
 
 MARKET_DATA_REDIS_URL = os.getenv("MARKET_DATA_REDIS_URL")
 CACHES = {

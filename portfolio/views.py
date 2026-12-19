@@ -29,7 +29,7 @@ from django import forms
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache, caches
 from django.db import transaction
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.urls import reverse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -207,17 +207,19 @@ def dashboard(request):
         .prefetch_related("accounts")
         .order_by("institution_name")
     )
-    active_connections = [
-        connection
+    account_options = {
+        str(account.pk): account
         for connection in connections
         if connection.status == BrokerConnection.Status.ACTIVE
-    ]
-    accounts = BrokerageAccount.objects.filter(
-        connection__in=active_connections,
-        is_active=True,
-    )
+        for account in connection.accounts.all()
+        if account.is_active
+    }
+    selected_account = request.GET.get("account", "")
+    if selected_account and selected_account not in account_options:
+        raise Http404("Account not found")
+    accounts = [account_options[selected_account]] if selected_account else list(account_options.values())
     valuations = AccountValuation.objects.filter(account__in=accounts)
-    equity_points = _snapshot_equity(valuations, accounts.count())
+    equity_points = _snapshot_equity(valuations, len(accounts))
     _add_sofr_returns(equity_points)
     sessions = (
         valuations.values("valuation_date")
@@ -265,7 +267,7 @@ def dashboard(request):
     positions = [row for group in groups for row in group["rows"]]
     recent_trades = (
         InvestmentTransaction.objects.filter(
-            account__connection__owner=request.user,
+            account__in=accounts,
             kind__in=[
                 InvestmentTransaction.Kind.BUY,
                 InvestmentTransaction.Kind.SELL,
@@ -280,6 +282,8 @@ def dashboard(request):
         "portfolio/dashboard.html",
         {
             "broker_connections": connections,
+            "account_options": account_options,
+            "selected_account": selected_account,
             "equity_points": equity_points,
             "equity_by_currency": latest_equity["equity"] if latest_equity else {},
             "last_snapshot_at": latest_equity["observed_at"] if latest_equity else None,

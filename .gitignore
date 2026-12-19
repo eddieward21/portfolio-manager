@@ -3,3 +3,4 @@
 .portfolio-worker.lock
 staticfiles/
 .ci-venv/
+portfolio_backup.json

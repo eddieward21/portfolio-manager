@@ -80,3 +80,34 @@ class DashboardHoldingsTests(TestCase):
         response = self.client.get(reverse("dashboard"))
         self.assertContains(response, "No holdings in the latest snapshot.")
         self.assertContains(response, "No equity holdings in the latest snapshot.")
+
+    def test_account_filter_scopes_equity_sectors_holdings_and_trades(self):
+        ira = self.make_account(self.owner, "IRA")
+        self.add("AAA", 40, "Finance")
+        self.add("BBB", 80, "Energy", valuation=self.valuation(ira))
+        for account in (self.account, ira):
+            account.transactions.create(kind="buy", trade_date=date(2026, 1, 2), provider_transaction_id="1")
+
+        response = self.client.get(reverse("dashboard"), {"account": ira.pk})
+        self.assertContains(response, f'value="{ira.pk}" selected')
+        self.assertContains(response, "BBB")
+        self.assertNotContains(response, "AAA")
+        self.assertEqual(response.context["equity_by_currency"], {"USD": 100})
+        group, = response.context["equity_groups"]
+        self.assertEqual(group["total"], 80)
+        self.assertEqual([s["name"] for s in group["sectors"]], ["Energy"])
+        self.assertEqual([t.account_id for t in response.context["recent_trades"]], [ira.pk])
+
+    def test_all_accounts_restores_combined_portfolio(self):
+        self.valuation(self.make_account(self.owner, "IRA"))
+        response = self.client.get(reverse("dashboard"), {"account": ""})
+        self.assertEqual(response.context["equity_by_currency"], {"USD": 200})
+
+    def test_rejects_unavailable_accounts(self):
+        other = get_user_model().objects.create_user(username="other")
+        private = self.make_account(other, "Private")
+        self.account.is_active = False
+        self.account.save()
+        for account in (private.pk, self.account.pk, "invalid"):
+            with self.subTest(account=account):
+                self.assertEqual(self.client.get(reverse("dashboard"), {"account": account}).status_code, 404)
