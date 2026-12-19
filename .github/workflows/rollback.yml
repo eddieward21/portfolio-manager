@@ -32,4 +32,9 @@ jobs:
           if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw 'Expected a local release directory.'
           }
+          $active = Get-Content -Raw 'C:\apps\portfolio-manager\current\verified.json' | ConvertFrom-Json
+          $target = Get-Content -Raw "$dir\verified.json" | ConvertFrom-Json
+          if (($active.schema -like 'pg:*') -ne ($target.schema -like 'pg:*')) {
+            throw 'Rollback cannot switch database engines.'
+          }
           & "$dir\.venv\Scripts\python.exe" -B "$dir\deploy\windows\release.py" rollback $env:RELEASE

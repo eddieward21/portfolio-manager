@@ -106,8 +106,8 @@ def prune(root, active):
     verified.sort(key=lambda p: (p / "verified.json").stat().st_mtime, reverse=True)
     for path in verified[4:]:
         shutil.rmtree(path)
-    for path in (root / "backups").glob("before-*.sqlite3"):
-        if path.stat().st_mtime < time.time() - 30 * 86400:
+    for path in (root / "backups").glob("before-*"):
+        if path.suffix in (".sqlite3", ".dump") and path.stat().st_mtime < time.time() - 30 * 86400:
             path.unlink()
 
 
@@ -137,36 +137,46 @@ def activate(root, version, rollback):
     marker = release / "verified.json"
     python = release / ".venv/Scripts/python.exe"
 
+    def fingerprint():
+        if not use_postgres:
+            return schema(db)
+        return subprocess.check_output([python, release / "deploy/windows/pg_database.py", root / ".env"],
+                                       text=True).strip()
+
     if rollback:
         if release.is_junction() or release.is_symlink() or not marker.is_file():
             raise ValueError("Select a verified local release")
-        if not db.is_file() or schema(db) != json.loads(marker.read_text())["schema"]:
+        expected = json.loads(marker.read_text())["schema"]
+        use_postgres = expected.startswith("pg:")
+        if fingerprint() != expected:
             raise RuntimeError("Database schema differs. Rollback blocked before stopping Django.")
         run_django(release, "migrate", "--check")
         layout = task("prepare", current)
     else:
         layout = task("prepare", current)
         config = os.environ.pop("PORTFOLIO_CONFIG")
+        use_postgres = json.loads(config).get("DB_ENGINE") == "postgresql"
         shutil.copytree(SOURCE, release, ignore=shutil.ignore_patterns("wheels", "__pycache__"))
         (release / ".deployed").touch()
         subprocess.run([sys.executable, "-m", "venv", release / ".venv"], check=True)
         subprocess.run([python, "-m", "pip", "install", "--no-index", "--find-links", SOURCE / "wheels",
                         "-r", "requirements.txt", "waitress>=3,<4"], cwd=release, check=True)
-        subprocess.run([python, Path(__file__).with_name("sync_env.py"), root / ".env"],
-                       input=config.encode("utf-8"), check=True)
+        subprocess.run([python, Path(__file__).with_name("sync_env.py"), root / ".env",
+                        root / "backups" / f"before-{version}.dump"], input=config.encode("utf-8"), check=True)
         run_django(release, "collectstatic", "--noinput")
     run_django(release, "check")
-    if not rollback and db.exists():
+    if not rollback and not use_postgres and db.exists():
         backup(db, root / "backups" / f"before-{version}.sqlite3")
     task("stop", current)
     if not rollback:
         run_django(release, "migrate", "--noinput")
+        deployed_schema = fingerprint()
     switch(current, release)
     if layout == "legacy":
         link_legacy_task(current)
     task("start", current)
     if not rollback:
-        marker.write_text(json.dumps({"sha": os.environ["GITHUB_SHA"], "schema": schema(db)}))
+        marker.write_text(json.dumps({"sha": os.environ["GITHUB_SHA"], "schema": deployed_schema}))
         prune(root, release)
     message = f"Active release **{version}** at commit {json.loads(marker.read_text())['sha']}"
     print(message)

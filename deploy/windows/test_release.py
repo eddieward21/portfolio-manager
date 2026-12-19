@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import release
 from package_release import package
-from sync_env import dotenv_values, sync
+from sync_env import REQUIRED, dotenv_values, sync
 
 
 class ReleaseTests(unittest.TestCase):
@@ -158,11 +158,11 @@ class ReleaseTests(unittest.TestCase):
 
     def test_env_sync_preserves_local_values_and_skips_unchanged_file(self):
         path = self.root / ".env"
-        path.write_text("# local\nDB_HOST=localhost\nIBKR_PORT=4002\n")
-        values = {f"KEY_{i}": "example" for i in range(19)}
-        values.update(PLAID_TOKEN_KEY="dummy", IBKR_PORT="4001")
+        path.write_text("# local\nLOCAL_ONLY=localhost\nIBKR_PORT=4002\n")
+        values = dict.fromkeys(REQUIRED, "example")
+        values.update(DB_ENGINE="postgresql", PLAID_TOKEN_KEY="dummy", IBKR_PORT="4001")
         sync(path, values)
-        self.assertEqual(dotenv_values(path), dict(values, DB_HOST="localhost"))
+        self.assertEqual(dotenv_values(path), dict(values, LOCAL_ONLY="localhost"))
         self.assertIn("# local", path.read_text())
         with patch("sync_env.set_key") as write:
             sync(path, values)
@@ -171,11 +171,23 @@ class ReleaseTests(unittest.TestCase):
     def test_invalid_sync_leaves_env_untouched(self):
         path = self.root / ".env"
         path.write_text("PLAID_TOKEN_KEY=original")
-        values = {f"KEY_{i}": "example" for i in range(20)}
+        values = dict.fromkeys(REQUIRED, "example")
+        values["DB_ENGINE"] = "postgresql"
         for key in ("", "changed"):
             with self.assertRaises(ValueError):
                 sync(path, dict(values, PLAID_TOKEN_KEY=key))
             self.assertEqual(path.read_text(), "PLAID_TOKEN_KEY=original")
+
+    def test_postgres_backup_precedes_env_change(self):
+        path = self.root / ".env"
+        values = dict.fromkeys(REQUIRED, "example")
+        values["DB_ENGINE"] = "postgresql"
+        with patch("pg_database.postgres", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            sync(path, values, self.root / "backup.dump")
+        self.assertFalse(path.exists())
+        del values["DB_PASSWORD"]
+        with self.assertRaisesRegex(ValueError, "DB_PASSWORD"):
+            sync(path, values)
 
     def test_packaging_excludes_runtime_data(self):
         for name in ("manage.py", "requirements.txt", ".env", "portfolio/private.sqlite3"):

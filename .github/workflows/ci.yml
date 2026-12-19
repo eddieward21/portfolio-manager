@@ -65,6 +65,12 @@ jobs:
     secrets:
       runtime_config: >-
         {
+        "DB_ENGINE": ${{ toJSON(vars.DB_ENGINE) }},
+        "DB_HOST": ${{ toJSON(vars.DB_HOST) }},
+        "DB_PORT": ${{ toJSON(vars.DB_PORT) }},
+        "DB_NAME": ${{ toJSON(vars.DB_NAME) }},
+        "DB_USER": ${{ toJSON(vars.DB_USER) }},
+        "DB_PASSWORD": ${{ toJSON(secrets.DB_PASSWORD) }},
         "FRED_API_KEY": ${{ toJSON(vars.FRED_API_KEY) }},
         "GOOGLE_CLIENT_ID": ${{ toJSON(vars.GOOGLE_CLIENT_ID) }},
         "GOOGLE_CLIENT_SECRET": ${{ toJSON(vars.GOOGLE_CLIENT_SECRET) }},
