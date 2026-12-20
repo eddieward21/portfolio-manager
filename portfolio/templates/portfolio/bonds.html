@@ -9,7 +9,7 @@
     <script src="{% static 'portfolio/bonds_chart.js' %}?v=curve-models" defer></script>
     <link rel="stylesheet" href="{% static 'portfolio/market_overview.css' %}?v=bonds">
     <link rel="stylesheet" href="{% static 'portfolio/live_bonds.css' %}?v=history-fallback">
-    <script src="{% static 'portfolio/live_bonds.js' %}?v=bond-tiles" defer></script>
+    <script src="{% static 'portfolio/live_bonds.js' %}?v=bond-received" defer></script>
 </head>
 <body>
     <header class="site-header">
@@ -31,7 +31,10 @@
                         <div class="market-move"><strong data-change>—</strong><small data-source>Loading…</small></div>
                     </div>
                 {% endfor %}
-                <div class="market-footer">IBKR benchmark yields · Changes vs. previous close · SOFR vs. previous fixing</div>
+                <div class="market-footer">
+                    <span>IBKR benchmark yields · Changes vs. previous close · SOFR vs. previous fixing</span>
+                    <span data-bond-received></span>
+                </div>
             </section>
             <section class="panel">
                 <h2>Live Treasury term structure</h2>

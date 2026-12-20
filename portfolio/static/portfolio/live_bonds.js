@@ -68,7 +68,7 @@
                 numeric(bond.bid_ytm, "%") + " / " + numeric(bond.ask_ytm, "%"),
                 numeric(bond.z_spread_bps, " bp"), numeric(bond.duration), numeric(bond.convexity),
                 Number.isFinite(bond.dv01) ? "$" + bond.dv01.toLocaleString(undefined, { maximumFractionDigits: 0 }) : "—",
-                rowStatus + (bond.quote_at ? " · received " + time(bond.quote_at) : ""),
+                rowStatus + (bond.indicative ? " · Indicative (crossed)" : "") + (bond.quote_at ? " · received " + time(bond.quote_at) : ""),
             ];
             for (const value of values) {
                 const cell = document.createElement("td");
@@ -89,7 +89,7 @@
         if (bond) {
             const prices = price(bond.bid, bond.asset_class) + " / " + price(bond.ask, bond.asset_class);
             details.textContent = bond.name + " · " + bond.cusip + " · Bid / ask " + prices +
-                " · Quote received " + time(bond.quote_at);
+                (bond.indicative ? " · Indicative (crossed)" : "") + " · Quote received " + time(bond.quote_at);
         }
     }
 
@@ -182,17 +182,26 @@
         }
     }
 
+    const receiptClock = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric",
+        minute: "2-digit", second: "2-digit", timeZoneName: "short",
+    });
+
     function marketTiles() {
+        const latest = Math.max(0, ...snapshot.securities.map(row => Date.parse(row.quote_at) || 0));
+        panel.querySelector("[data-bond-received]").textContent = latest
+            ? "Last data received · " + receiptClock.format(latest) : "No bond quotes received";
         const cached = disconnected || snapshot.status === "cached";
         const yields = [2, 5, 10, 30].map(year => {
             const row = snapshot.securities.find(b => b.benchmark && b.term === year + "-Year");
-            return {value: row?.mid_ytm, change: row?.change_bp, status: row?.status};
+            return {value: row?.mid_ytm, change: row?.change_bp, status: row?.indicative ? row.status + " · Indicative" : row?.status};
         });
         const [two, , ten] = yields;
         const difference = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? a - b : NaN;
         const spread = {value: difference(ten.value, two.value) * 100,
             change: difference(ten.change, two.change),
-            status: ten.status === two.status ? ten.status : "mixed"};
+            status: ten.status === two.status ? ten.status :
+                [ten, two].some(q => q.status?.includes("Indicative")) ? "mixed · Indicative" : "mixed"};
         const quotes = [...yields, spread, snapshot.sofr, snapshot.move];
         const signed = (value, suffix) => Number.isFinite(value)
             ? (value > 0 ? "+" : "") + value.toFixed(suffix ? 1 : 2) + suffix : "—";
@@ -234,6 +243,9 @@
             const delayed = snapshot.securities.every((bond) => bond.status === "delayed");
             label = delayed ? "IBKR reports delayed mode · No bid or ask received" :
                 "IB Gateway connected · No bid or ask received";
+        }
+        if (snapshot.curve.length && snapshot.curve_crosses?.length) {
+            label += " · Indicative midpoint from crossed quotes: " + snapshot.curve_crosses.join(", ");
         }
         const message = label + (snapshot.observed_at ? " · Snapshot " + time(snapshot.observed_at) : "");
         if (status.textContent !== message) status.textContent = message;

@@ -68,6 +68,7 @@ class CandleTests(SimpleTestCase):
 
         wanted.side_effect = [{"JPM"}, {"JPM"}, set()]
         ib, cache = Mock(), Mock()
+        cache.get.return_value = None
         Command().stream(ib, cache, deque(), {})
         subscribe.assert_called_once_with(ib, "JPM", cache)
         ib.cancelRealTimeBars.assert_called_once_with(subscribe.return_value)

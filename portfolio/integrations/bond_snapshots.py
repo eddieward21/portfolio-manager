@@ -21,7 +21,7 @@ def publish(cache, snapshot):
         old = previous.get(row["cusip"])
         bid, ask = row["bid"], row["ask"]
         # Restore a complete valuation together. Never pair prices from different snapshots.
-        if old and (bid is None or ask is None or bid > ask) and (
+        if old and (bid is None or ask is None or (bid > ask and not row.get("indicative"))) and (
             (bid is None and ask is None) or
             (old["bid"] is not None and old["ask"] is not None)
         ):

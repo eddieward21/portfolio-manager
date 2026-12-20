@@ -27,6 +27,8 @@ from portfolio.views import (
     news,
     news_company_data,
     plaid_exchange,
+    rebuild_history,
+    history_status,
     plaid_link_token,
     remove_research_company,
     research,
@@ -61,5 +63,7 @@ urlpatterns = [
     path("research/search/", research_search, name="research_search"),
     path("", dashboard, name="home"),
     path("plaid/link-token/", plaid_link_token, name="plaid_link_token"),
+    path("plaid/<int:pk>/history/", history_status, name="history_status"),
+    path("plaid/<int:pk>/history/rebuild/", rebuild_history, name="rebuild_history"),
     path("plaid/exchange/", plaid_exchange, name="plaid_exchange"),
 ]

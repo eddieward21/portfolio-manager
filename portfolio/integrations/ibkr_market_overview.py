@@ -143,3 +143,4 @@ class MarketOverview:
             self.cache.set(SAVED, self.saved, timeout=None)
         if current or any(tick - started >= 10 for _, started, _, _ in self.feeds.values()):
             self.cache.set(LIVE, current, timeout=15)
+        return {symbol: current.get(symbol, {}).get("status", "no quote") for symbol in INDICES}

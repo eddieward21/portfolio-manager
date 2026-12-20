@@ -37,4 +37,11 @@ jobs:
           if (($active.schema -like 'pg:*') -ne ($target.schema -like 'pg:*')) {
             throw 'Rollback cannot switch database engines.'
           }
-          & "$dir\.venv\Scripts\python.exe" -B "$dir\deploy\windows\release.py" rollback $env:RELEASE
+          $runner = $dir
+          $current = 'C:\apps\portfolio-manager\current'
+          if (Test-Path "$current\portfolio\management\commands\runserver.py") {
+            # Resolve before switching the junction so the worker-aware task script stays available.
+            $runner = & "$current\.venv\Scripts\python.exe" -c "from pathlib import Path; print(Path(r'$current').resolve())"
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve active release' }
+          }
+          & "$runner\.venv\Scripts\python.exe" -B "$runner\deploy\windows\release.py" rollback $env:RELEASE

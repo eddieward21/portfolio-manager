@@ -1,7 +1,31 @@
 param([ValidateSet('prepare','stop','start')][string]$Mode, [string]$AppDir)
 $ErrorActionPreference = 'Stop'
 $name = 'PortfolioManagerDjango'
+$workers = @{
+    PortfolioManagerEquities = 'stream_ibkr_equities'
+    PortfolioManagerBonds = 'stream_ibkr_bonds'
+    PortfolioManagerPortfolio = 'stream_portfolio'
+    PortfolioManagerHistory = 'rebuild_history'
+}
+$exe = Join-Path $AppDir '.venv\Scripts\python.exe'
+$tasks = @(Get-ScheduledTask -TaskPath '\' | Where-Object { $workers.ContainsKey($_.TaskName) })
+foreach ($task in $tasks) {
+    $action = @($task.Actions)
+    if ($action.Count -ne 1 -or $action[0].Execute -ne $exe -or
+        $action[0].WorkingDirectory -ne $AppDir -or
+        $action[0].Arguments -ne "manage.py $($workers[$task.TaskName])") {
+        throw "Unexpected existing task: $($task.TaskName)"
+    }
+}
 if ($Mode -eq 'stop') {
+    foreach ($task in $tasks) {
+        Stop-ScheduledTask -InputObject $task
+        $limit = (Get-Date).AddSeconds(30)
+        while ((Get-ScheduledTask -TaskPath '\' -TaskName $task.TaskName).State -eq 'Running') {
+            if ((Get-Date) -ge $limit) { throw "Worker did not stop: $($task.TaskName)" }
+            Start-Sleep -Seconds 1
+        }
+    }
     $existing = Get-ScheduledTask -TaskName $name -TaskPath '\'
     if ($existing -and $existing.State -eq 'Running') {
         Stop-ScheduledTask -InputObject $existing
@@ -14,6 +38,9 @@ if ($Mode -eq 'stop') {
     exit 0
 }
 if ($Mode -eq 'prepare') {
+    foreach ($worker in $tasks) {
+        if ($worker.State -eq 'Disabled') { throw "Disabled worker: $($worker.TaskName)" }
+    }
     $existing = Get-ScheduledTask -TaskName $name -TaskPath '\'
     $actions = @($existing.Actions)
     if ($existing.State -eq 'Disabled' -or $actions.Count -ne 1 -or
@@ -39,9 +66,23 @@ do {
   if ($task.State -eq 'Running') {
     try {
       $response = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri 'http://127.0.0.1:8000/dashboard/'
-      if ($response.StatusCode -eq 200) { exit 0 }
+      if ($response.StatusCode -eq 200) { break }
     } catch { Write-Host $_.Exception.Message }
   }
 } while ((Get-Date) -lt $deadline)
-$info = Get-ScheduledTaskInfo -TaskName $name -TaskPath '\'
-throw "Django did not respond. Task state: $($task.State), result: $($info.LastTaskResult)"
+if (!$response -or $response.StatusCode -ne 200) { throw 'Django health check failed' }
+
+if ($tasks.Count -lt $workers.Count) { Write-Warning 'Run install_history.ps1 once as administrator to provision missing workers.' }
+foreach ($worker in $tasks) {
+    $command = $workers[$worker.TaskName]
+    if (Test-Path (Join-Path $AppDir "portfolio\management\commands\$command.py")) {
+        Start-ScheduledTask -InputObject $worker
+    }
+}
+if ($tasks.Count) { Start-Sleep -Seconds 5 }
+foreach ($key in $tasks.TaskName) {
+    if ((Test-Path (Join-Path $AppDir "portfolio\management\commands\$($workers[$key]).py")) -and
+        (Get-ScheduledTask -TaskPath '\' -TaskName $key).State -ne 'Running') {
+        throw "Worker failed to start: $key"
+    }
+}

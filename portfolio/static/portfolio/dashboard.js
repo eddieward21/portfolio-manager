@@ -313,6 +313,7 @@ function drawChart() {
     );
 
     const flowStatus = document.querySelector("#cash-flow-status");
+    document.querySelector("#estimated-history").hidden = !snapshots.some(point => point.estimated);
     flowStatus.hidden = !snapshots.slice(1).some((point) => point.pending_cash_flow?.[currency]);
 
     updateSnapshotMetrics(snapshots, currency);
@@ -509,8 +510,9 @@ function applyMetrics({points, benchmark, limits}) {
         total.append(code === "USD" ? "$" + amount : amount + " " + code);
     });
     document.querySelector("#snapshot-time").textContent = latest
-        ? "Latest complete snapshot: " + new Date(latest.observed_at).toLocaleString("en-US", {
-            timeZone: "America/New_York", timeZoneName: "short",
+        ? "Last data received · " + new Date(latest.observed_at).toLocaleString("en-US", {
+            timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric",
+            minute: "2-digit", second: "2-digit", timeZoneName: "short",
         })
         : "No complete snapshot yet";
 

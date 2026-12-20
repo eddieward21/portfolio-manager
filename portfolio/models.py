@@ -150,6 +150,7 @@ class AccountValuation(models.Model):
     class Status(models.TextChoices):
         PROVISIONAL = "provisional", "Provisional"
         CONFIRMED = "confirmed", "Confirmed"
+        ESTIMATED = "estimated", "Reconstructed"
 
     account = models.ForeignKey(
         BrokerageAccount, on_delete=models.PROTECT, related_name="valuations"
@@ -255,3 +256,13 @@ class RiskSettings(models.Model):
     beta_maximum = models.DecimalField(
         "Maximum portfolio beta", max_digits=6, decimal_places=2, null=True, blank=True,
     )
+
+
+class HistoryJob(models.Model):
+    connection = models.OneToOneField(BrokerConnection, on_delete=models.CASCADE)
+    state = models.CharField(max_length=16, default="queued")
+    message = models.CharField(max_length=255, default="Waiting for history worker")
+    due = models.DateTimeField(null=True, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    lease = models.UUIDField(null=True)
+    report = models.JSONField(default=dict)

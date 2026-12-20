@@ -20,7 +20,7 @@
     }
 
     function render(indices) {
-        let latest = 0;
+        let lastReceived = 0;
         for (const card of cards) {
             const symbol = card.dataset.marketIndex;
             const quote = indices[symbol] ?? {status: "unavailable"};
@@ -34,12 +34,16 @@
             change.classList.toggle("loss", quote.change < 0);
             source.dataset.mode = quote.status;
             source.textContent = labels[quote.status];
-            const stamp = quote.as_of ? Date.parse(quote.as_of) : quote.received * 1000;
-            card.title = Number.isFinite(stamp)
-                ? (quote.as_of ? "As of " : "Received ") + clock.format(stamp) : "";
-            if (Number.isFinite(stamp)) latest = Math.max(latest, stamp);
+            const stamp = Date.parse(quote.as_of);
+            const arrival = Number.isFinite(quote.received) ? quote.received * 1000 : 0;
+            lastReceived = Math.max(lastReceived, arrival);
+            card.title = [
+                Number.isFinite(stamp) && "As of " + clock.format(stamp),
+                arrival && "Received " + clock.format(arrival),
+            ].filter(Boolean).join("\n");
         }
-        status.textContent = latest ? "Latest update · " + clock.format(latest) :
+        status.textContent = lastReceived ? "Last data received · " + clock.format(lastReceived) :
+            Object.values(indices).some(q => Number.isFinite(q.value)) ? "Receipt time unavailable" :
             Object.values(indices).some(q => q.status === "connecting") ? "Connecting…" : "No quotes available";
     }
 
