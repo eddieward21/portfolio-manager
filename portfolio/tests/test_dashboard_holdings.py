@@ -103,6 +103,20 @@ class DashboardHoldingsTests(TestCase):
         response = self.client.get(reverse("dashboard"), {"account": ""})
         self.assertEqual(response.context["equity_by_currency"], {"USD": 200})
 
+    def test_metric_refresh_scopes_snapshots_and_skips_unchanged_data(self):
+        url = reverse("dashboard")
+        self.valuation(self.make_account(self.owner, "IRA"))
+        params = {"refresh": "metrics", "account": self.account.pk}
+        response = self.client.get(url, params)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(Decimal(response.json()["points"][0]["equity"]["USD"]), 100)
+        headers = {"If-None-Match": response["ETag"]}
+        self.assertEqual(self.client.get(url, params, headers=headers).status_code, 304)
+        self.valuation(self.account, day=3)
+        self.assertEqual(len(self.client.get(url, params, headers=headers).json()["points"]), 2)
+        self.client.force_login(get_user_model().objects.create_user(username="unrelated"))
+        self.assertEqual(self.client.get(url, params).status_code, 404)
+
     def test_rejects_unavailable_accounts(self):
         other = get_user_model().objects.create_user(username="other")
         private = self.make_account(other, "Private")

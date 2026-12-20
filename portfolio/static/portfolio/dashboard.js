@@ -4,11 +4,11 @@ const startInput = document.querySelector("#start-date");
 const endInput = document.querySelector("#end-date");
 const currencyInput = document.querySelector("#equity-currency");
 const comparisonInput = document.querySelector("#compare-sp500");
-const benchmarkLevels = JSON.parse(
+let benchmarkLevels = JSON.parse(
     document.querySelector("#sp500-benchmark-data").textContent
 );
 const rangeButtons = [...document.querySelectorAll("[data-range]")];
-const equityPoints = JSON.parse(
+let equityPoints = JSON.parse(
     document.querySelector("#equity-snapshot-data").textContent
 );
 
@@ -49,6 +49,8 @@ function dateForRange(endDate, range) {
 function updateSnapshotMetrics(snapshots, currency) {
     const pnlTile = document.querySelector("#metric-period-pnl");
     const returnTile = document.querySelector("#metric-period-return");
+    pnlTile.classList.remove("loss");
+    returnTile.classList.remove("loss");
     pnlTile.textContent = "Unavailable";
     returnTile.textContent = "Unavailable";
 
@@ -65,6 +67,7 @@ function updateSnapshotMetrics(snapshots, currency) {
     const pnlValues = intervals.map((point) => point.daily_pnl[currency]);
     if (pnlValues.every((value) => value != null)) {
         const pnl = pnlValues.reduce((sum, value) => sum + Number(value), 0);
+        pnlTile.classList.toggle("loss", pnl < 0);
         pnlTile.textContent = new Intl.NumberFormat("en-US", {
             style: "currency",
             currency,
@@ -75,6 +78,7 @@ function updateSnapshotMetrics(snapshots, currency) {
     const returns = intervals.map((point) => point.daily_return[currency]);
     if (returns.every((value) => value != null)) {
         const growth = returns.reduce((factor, value) => factor * (1 + Number(value)), 1);
+        returnTile.classList.toggle("loss", growth < 1);
         returnTile.textContent = new Intl.NumberFormat("en-US", {
             style: "percent",
             maximumFractionDigits: 2,
@@ -116,12 +120,41 @@ function calculateBeta(points) {
     return benchmarkSquares > 0 ? crossProducts / benchmarkSquares : null;
 }
 
+function updateRiskAlert(tile, value) {
+    const badge = tile.nextElementSibling;
+    if (!badge) return;
+
+    const limit = Number(badge.dataset.limit);
+    const kind = badge.dataset.kind;
+    const label = kind === "minimum" ? "Min" : kind === "maximum" ? "Max" : "Limit";
+    let level = "";
+    if (Number.isFinite(value)) {
+        // Preserve signed ratios, but compare drawdown and volatility as positive percentages.
+        const actual = kind ? value : Math.abs(value) * 100;
+        const distance = kind === "minimum" ? actual - limit : limit - actual;
+        const margin = (Math.abs(limit) || 1) / 10;
+        if (distance <= 1e-10) level = "Critical";
+        else if (distance <= margin + 1e-10) level = "Warning";
+    }
+    badge.dataset.level = level;
+    const detail = `${label} ${kind ? limit.toFixed(2) : limit + "%"}`;
+    if (tile.id === "metric-beta") {
+        badge.textContent = level ? `${level} · ${detail}` : "";
+        return;
+    }
+    tile.classList.toggle("gain", Number.isFinite(value) && !level);
+    tile.classList.toggle("loss", level === "Critical");
+    tile.classList.toggle("near-limit", level === "Warning");
+    badge.title = detail;
+    badge.textContent = level;
+}
+
 function updateSnapshotRiskMetrics(snapshots, currency) {
     const sharpeTile = document.querySelector("#metric-sharpe");
     const drawdownTile = document.querySelector("#metric-drawdown");
     const volatilityTile = document.querySelector("#metric-volatility");
-
     for (const tile of [sharpeTile, drawdownTile, volatilityTile]) {
+        updateRiskAlert(tile);
         tile.textContent = "Unavailable";
     }
 
@@ -161,6 +194,7 @@ function updateSnapshotRiskMetrics(snapshots, currency) {
         }
 
         drawdownTile.textContent = percent.format(maxDrawdown);
+        updateRiskAlert(drawdownTile, maxDrawdown);
     }
 
     if (returns.length < 2) return;
@@ -175,7 +209,9 @@ function updateSnapshotRiskMetrics(snapshots, currency) {
     }
 
     const annualization = Math.sqrt(365);
-    volatilityTile.textContent = percent.format(sampleVolatility(returns) * annualization);
+    const volatility = sampleVolatility(returns) * annualization;
+    volatilityTile.textContent = percent.format(volatility);
+    updateRiskAlert(volatilityTile, volatility);
 
     if (currency !== "USD") return;
 
@@ -185,9 +221,9 @@ function updateSnapshotRiskMetrics(snapshots, currency) {
     const excessReturns = returns.map((value, index) => value - rates[index]);
     const excessVolatility = sampleVolatility(excessReturns);
     if (excessVolatility > 0) {
-        sharpeTile.textContent = (
-            mean(excessReturns) / excessVolatility * annualization
-        ).toFixed(2);
+        const sharpe = mean(excessReturns) / excessVolatility * annualization;
+        sharpeTile.textContent = sharpe.toFixed(2);
+        updateRiskAlert(sharpeTile, sharpe);
     }
 }
 
@@ -291,8 +327,9 @@ function drawChart() {
     const estimated = matchedPoints.some((point) => point.estimated);
     document.querySelector("#metric-beta-label").textContent =
         Number.isFinite(beta) && estimated ? "Portfolio beta (estimated)" : "Portfolio beta";
-    document.querySelector("#metric-beta").textContent =
-        Number.isFinite(beta) ? beta.toFixed(2) : "Unavailable";
+    const betaTile = document.querySelector("#metric-beta");
+    betaTile.textContent = Number.isFinite(beta) ? beta.toFixed(2) : "Unavailable";
+    updateRiskAlert(betaTile, beta);
 
     const comparisonRequested = comparisonInput.checked;
     const compare = comparisonRequested && matchedPoints.length >= 2;
@@ -433,8 +470,10 @@ for (const button of rangeButtons) {
     });
 }
 
+let followLatest = true;
 for (const input of [startInput, endInput]) {
     input.addEventListener("change", () => {
+        if (input === endInput) followLatest = false;
         setPressed(rangeButtons, null);
         drawChart();
     });
@@ -442,6 +481,88 @@ for (const input of [startInput, endInput]) {
 
 currencyInput?.addEventListener("change", drawChart);
 comparisonInput.addEventListener("change", drawChart);
+
+function applyMetrics({points, benchmark, limits}) {
+    const latest = points.at(-1);
+    if (latest && followLatest && document.activeElement !== endInput) {
+        endInput.value = latest.date;
+        const shortcut = rangeButtons.find(button => button.getAttribute("aria-pressed") === "true");
+        if (shortcut) startInput.value = dateForRange(latest.date, shortcut.dataset.range);
+        else if (!equityPoints.length) startInput.value = points[0].date;
+    }
+    equityPoints = points;
+    benchmarkLevels = benchmark;
+    const currencies = Object.keys(latest?.equity ?? {});
+    const selected = currencyInput.value;
+    if (currencies.join() !== Array.from(currencyInput.options, option => option.value).join()) {
+        currencyInput.replaceChildren(...currencies.map(code => new Option(code, code)));
+        if (currencies.includes(selected)) currencyInput.value = selected;
+        currencyInput.parentElement.hidden = !currencies.length;
+    }
+    const total = document.querySelector("#metric-total-equity");
+    total.textContent = latest ? "" : "Unavailable";
+    currencies.forEach((code, index) => {
+        if (index) total.append(document.createElement("br"));
+        const amount = Number(latest.equity[code]).toLocaleString("en-US", {
+            minimumFractionDigits: 2, maximumFractionDigits: 2,
+        });
+        total.append(code === "USD" ? "$" + amount : amount + " " + code);
+    });
+    document.querySelector("#snapshot-time").textContent = latest
+        ? "Latest complete snapshot: " + new Date(latest.observed_at).toLocaleString("en-US", {
+            timeZone: "America/New_York", timeZoneName: "short",
+        })
+        : "No complete snapshot yet";
+
+    for (const key of ["sharpe_minimum", "beta_maximum", "drawdown_limit", "volatility_limit"]) {
+        const [name, kind] = key.split("_");
+        const tile = document.querySelector("#metric-" + name);
+        if (limits[key] == null) {
+            tile.nextElementSibling?.remove();
+            tile.classList.remove("gain", "loss", "near-limit");
+            continue;
+        }
+        const badge = tile.nextElementSibling ?? document.createElement("dd");
+        if (!badge.isConnected) {
+            badge.className = "risk-alert";
+            badge.setAttribute("aria-live", "polite");
+            if (kind !== "limit") badge.dataset.kind = kind;
+            tile.after(badge);
+        }
+        badge.dataset.limit = limits[key];
+    }
+    drawChart();
+}
+
+const refreshStatus = document.querySelector("#refresh-status");
+const metricsUrl = new URL(location.href);
+metricsUrl.searchParams.set("refresh", "metrics");
+let refreshing = false;
+let metricsTag;
+async function refreshMetrics() {
+    if (document.hidden || refreshing) return;
+    refreshing = true;
+    try {
+        const response = await fetch(metricsUrl, {
+            cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
+            headers: metricsTag ? {"If-None-Match": metricsTag} : {},
+        });
+        if (response.status !== 304) {
+            if (!response.ok) throw new Error("Dashboard unavailable");
+            const data = await response.json();
+            if (data.user !== refreshStatus.dataset.user) return location.reload();
+            applyMetrics(data);
+            metricsTag = response.headers.get("ETag");
+        }
+        refreshStatus.textContent = " · Checks every 5s";
+    } catch {
+        refreshStatus.textContent = " · Refresh failed, retrying";
+    } finally {
+        refreshing = false;
+    }
+}
+setInterval(refreshMetrics, 5000);
+document.addEventListener("visibilitychange", refreshMetrics);
 
 // Open Plaid Link and send its temporary public token to Django.
 const plaidForm = document.querySelector("#plaid-link-form");

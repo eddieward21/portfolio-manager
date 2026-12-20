@@ -49,6 +49,54 @@ a { color: var(--green); }
 .site-header a { text-decoration: none; }
 .brand { font-size: 1.6rem; font-weight: 700; }
 
+.profile-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--green);
+    color: white;
+}
+.profile-icon:hover { background: #0d4030; }
+
+#account-menu {
+    position: fixed;
+    inset: 60px max(20px, calc((100vw - 1280px) / 2)) auto auto;
+    margin: 0;
+    width: min(280px, calc(100vw - 40px));
+    max-height: calc(100dvh - 88px);
+    padding: 16px 16px 6px;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 12px 40px #19252120;
+}
+.account-action {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 10px 4px;
+    border: none;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+}
+#account-menu p { margin-bottom: 12px; }
+.account-action span { font-size: 1.2em; margin-right: 4px; }
+.account-action:hover { background: #edf3ed; }
+.dashboard.risk-control { max-width: 840px; }
+.risk-control .account { flex-wrap: wrap; }
+.risk-control input { width: 8rem; text-align: right; }
+.risk-control .errorlist { color: #a53737; padding: 0; list-style: none; }
+.risk-control .section-heading { margin-top: 18px; }
+@media (max-width: 540px) {
+    .site-header nav { order: 1; width: 100%; }
+}
+
 .dashboard {
     width: min(1280px, calc(100% - 40px));
     margin: 24px auto 40px;
@@ -98,6 +146,29 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .metrics > div + div { border-left: 1px solid var(--line); }
 .metrics dd { font-size: clamp(1.3rem, 3vw, 2.25rem); font-weight: 650; }
 .risk dd { font-size: 1.6rem; }
+.risk .near-limit { color: #987000; }
+.risk .risk-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    align-items: start;
+    column-gap: 6px;
+    overflow-wrap: anywhere;
+}
+.risk-card dd:first-of-type { grid-column: 1 / -1; }
+.risk-card .risk-alert { grid-area: 1 / 2; }
+@media (min-width: 721px) and (max-width: 1050px) {
+    .metrics.risk { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metrics.risk > div:nth-child(odd) { border-left: 0; }
+}
+.risk .risk-alert:not(:empty) {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+}
+.risk-alert[data-level="Warning"] { background: #fff0cf; color: #804500; }
+.risk-alert[data-level="Critical"] { background: #fce3df; color: #942b25; }
 
 .overview-grid {
     display: grid;

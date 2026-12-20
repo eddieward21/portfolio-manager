@@ -5,7 +5,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Equity</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=risk-control-1">
     <link rel="stylesheet" href="{% static 'portfolio/equity_chart.css' %}">
     <script src="{% static 'portfolio/equity_indicators.js' %}" defer></script>
     <script src="{% static 'portfolio/research_chart.js' %}?v=ibkr-bars" defer></script>
@@ -90,10 +90,7 @@
             <a href="{% url 'equity' %}" aria-current="page">Equity</a>
             <a href="{% url 'bonds' %}">Bonds</a>
         </nav>
-        <form method="post" action="{% url 'account_logout' %}">
-            {% csrf_token %}
-            <button type="submit">Sign out</button>
-        </form>
+        {% include "portfolio/account_menu.html" %}
     </header>
     <main class="dashboard research-page">
         <div class="section-heading">

@@ -14,6 +14,7 @@ from portfolio.models import (
     HoldingSnapshot,
     InvestmentTransaction,
     ResearchCompany,
+    RiskSettings,
     SofrObservation,
 )
 import json
@@ -26,10 +27,11 @@ from math import expm1, log1p
 from zoneinfo import ZoneInfo
 
 from django import forms
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache, caches
 from django.db import transaction
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponseNotModified, JsonResponse
 from django.urls import reverse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -197,7 +199,32 @@ def _holding_groups(valuations):
     return list(groups.values())
 
 
+class RiskSettingsForm(forms.ModelForm):
+    class Meta:
+        model = RiskSettings
+        fields = ("var_limit", "volatility_limit", "drawdown_limit", "sharpe_minimum", "beta_maximum")
+        help_texts = {
+            "var_limit": "Estimated one-day loss as a share of portfolio value at 95% confidence.",
+            "volatility_limit": "How much annualized variation in returns you are willing to accept.",
+            "drawdown_limit": "Largest acceptable decline from a previous peak. Enter a positive percentage.",
+            "sharpe_minimum": "Lowest acceptable return per unit of risk. Enter a ratio, such as 1.00.",
+            "beta_maximum": "Upper limit on sensitivity to the S&P 500. A beta of 1.00 matches market sensitivity.",
+        }
+
+
 @login_required
+def risk_control(request):
+    limits = RiskSettings.objects.filter(owner=request.user).first()
+    form = RiskSettingsForm(request.POST if request.method == "POST" else None, instance=limits)
+    if request.method == "POST" and form.is_valid():
+        RiskSettings.objects.update_or_create(owner=request.user, defaults=form.cleaned_data)
+        messages.success(request, "Risk limits saved.")
+        return redirect("risk_control")
+    return render(request, "portfolio/risk_control.html", {"form": form})
+
+
+@login_required
+@never_cache
 def dashboard(request):
     connections = list(
         BrokerConnection.objects.filter(
@@ -256,6 +283,21 @@ def dashboard(request):
         ).values_list("session_date", "close")
     } if equity_points else {}
     latest_equity = equity_points[-1] if equity_points else None
+    risk_limits = RiskSettings.objects.filter(owner=request.user).values(
+        "sharpe_minimum", "beta_maximum", "drawdown_limit", "volatility_limit"
+    ).first()
+    if request.GET.get("refresh") == "metrics":
+        response = JsonResponse({
+            "user": str(request.user.pk),
+            "points": equity_points,
+            "benchmark": benchmark_levels,
+            "limits": risk_limits or {},
+        })
+        tag = '"' + sha256(response.content).hexdigest() + '"'
+        if request.headers.get("If-None-Match") == tag:
+            response = HttpResponseNotModified()
+        response["ETag"] = tag
+        return response
 
     latest_snapshot_date = valuations.aggregate(
         latest_date=Max("valuation_date")
@@ -282,6 +324,7 @@ def dashboard(request):
         "portfolio/dashboard.html",
         {
             "broker_connections": connections,
+            "risk_limits": risk_limits,
             "account_options": account_options,
             "selected_account": selected_account,
             "equity_points": equity_points,
