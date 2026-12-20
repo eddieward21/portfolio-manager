@@ -4,8 +4,9 @@
 <html lang="en">
 <head>
     <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
-    <script src="{% static 'portfolio/dashboard.js' %}?v=metrics-5s" defer></script>
+    <script src="{% static 'portfolio/dashboard.js' %}?v=history-source" defer></script>
 
+    <script src="{% static 'portfolio/history.js' %}" defer></script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Portfolio overview</title>
@@ -150,16 +151,17 @@
             <div><dt>Period return</dt><dd id="metric-period-return">Unavailable</dd></div>
         </dl>
         <p id="cash-flow-status" class="muted" role="status" hidden>Pending cash-flow reconciliation for the selected period.</p>
+        <p id="estimated-history" class="muted" hidden>Includes estimated balances reconstructed from transactions and historical prices.</p>
         <div class="overview-grid">
             <section class="panel chart-panel">
                 <div class="section-heading">
                     <div>
                         <h2>Equity curve</h2>
-                        <small id="snapshot-time" class="muted">
+                        <small id="snapshot-time" title="Latest complete portfolio snapshot" class="muted">
                             {% if last_snapshot_at %}
-                                Latest complete snapshot:
+                                Last data received ·
                                 {% timezone "America/New_York" %}
-                                    {{ last_snapshot_at|date:"M j, Y, g:i A T" }}
+                                    {{ last_snapshot_at|date:"M j, g:i:s A T" }}
                                 {% endtimezone %}
                             {% else %}
                                 No complete snapshot yet
@@ -194,9 +196,21 @@
                 {% for connection in broker_connections %}
                     <h3>{{ connection.institution_name }}</h3>
 
+                    {% if connection.status == "active" %}
+                        <form method="post" action="{% url 'rebuild_history' connection.pk %}">
+                            {% csrf_token %}
+                            <button {% if connection.historyjob.due %}disabled{% endif %}>Rebuild up to 2 years</button>
+                            <span role="status" {% if connection.historyjob.due %}data-history="{% url 'history_status' connection.pk %}"{% endif %}>
+                                {{ connection.historyjob.message }}
+                            </span>
+                        </form>
+                    {% endif %}
                     {% for account in connection.accounts.all %}
                         <div class="account">
                             <strong>{{ account.name }}</strong>
+                            {% for key, summary in connection.historyjob.report.items %}
+                                {% if key == account.pk|stringformat:"s" %}<small>Last estimate · {{ summary }}</small>{% endif %}
+                            {% endfor %}
                             {% if account.mask %}<span>••{{ account.mask }}</span>{% endif %}
                         </div>
                     {% empty %}

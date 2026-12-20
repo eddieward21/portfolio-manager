@@ -46,6 +46,55 @@ class BondQuoteTests(SimpleTestCase):
         for field in ("bid_ytm", "ask_ytm", "duration", "convexity", "dv01"):
             self.assertGreater(snapshot["securities"][0][field], 0)
 
+    def test_crossed_frozen_benchmarks_restore_coverage(self):
+        self.full_curve()
+        publish(self.cache, self.snapshot())
+        for key in ("60", "84"):
+            self.quotes[key]["bid"] += 0.0078
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot["coverage"], 8)
+        self.assertTrue(snapshot["curve"])
+        self.assertEqual(snapshot["curve_crosses"], ["60", "84"])
+        publish(self.cache, snapshot)
+        row = read_snapshot(self.cache)["securities"][6]
+        self.assertTrue(row["indicative"])
+        self.assertEqual(row["bid"], self.quotes["60"]["bid"])
+        for key in ("60", "84"):
+            self.quotes[key]["bid"] += 0.01
+        self.assertEqual(self.snapshot()["coverage"], 7)
+        self.assertFalse(self.snapshot()["curve"])
+
+    def test_cross_limits(self):
+        quote = self.quotes["2027"]
+        for mode, bid, ask, expected in [
+            ("frozen", 99.1601, 99.16, True),
+            ("delayed frozen", 98.5078, 98.5, True),
+            ("frozen", 99.01, 99, True),
+            ("frozen", 99.0101, 99, False),
+            ("live", 99.001, 99, False),
+            ("delayed", 99.001, 99, False),
+            ("frozen", 99, None, False),
+        ]:
+            quote.update(mode=mode, bid=bid, ask=ask)
+            row = self.snapshot()["securities"][0]
+            self.assertEqual(bool(row.get("indicative")), expected)
+            self.assertEqual("mid_ytm" in row, expected)
+        quote.update(ask=98.999)
+        self.bonds[0]["benchmark"] = False
+        self.assertNotIn("indicative", self.snapshot()["securities"][0])
+        self.bonds[0]["benchmark"] = True
+        self.now += timedelta(hours=2)
+        self.assertNotIn("indicative", self.snapshot()["securities"][0])
+
+    def test_retry_respects_accepted_crosses(self):
+        ib = Mock()
+        self.quotes["2027"].update(bid=96.001)
+        self.quotes["2028"].update(bid=96.1)
+        feeds = {key: Mock() for key in self.quotes}
+        rejected = feeds["2028"].contract
+        retry_missing(ib, feeds, self.quotes, 2, {"2027"})
+        ib.cancelMktData.assert_called_once_with(rejected)
+
     def test_sources_are_separate(self):
         self.full_curve()
         self.quotes["120"]["mode"] = "live"

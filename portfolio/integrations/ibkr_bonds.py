@@ -74,14 +74,14 @@ def stream_contract(ib, contract, quote):
     return ticker
 
 
-def retry_missing(ib, subscriptions, quotes, data_type):
+def retry_missing(ib, subscriptions, quotes, data_type, indicative=()):
     """Retry missing feeds in batches, keeping working streaming subscriptions."""
     retry = {}
     for cusip, ticker in subscriptions.items():
         quote = quotes[cusip]
         complete = quote.get("bid") and quote.get("ask") and quote["bid"] <= quote["ask"]
         frozen = quote.get("mode") in ("frozen", "delayed frozen")
-        if complete and (not frozen or data_type != 3):
+        if (complete or cusip in indicative) and (not frozen or data_type != 3):
             continue
         ib.cancelMktData(ticker.contract)
         quote.clear()

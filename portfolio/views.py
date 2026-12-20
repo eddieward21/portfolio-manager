@@ -40,7 +40,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from portfolio.integrations.bond_snapshots import read_snapshot
 from portfolio.integrations import ibkr_equities, ibkr_market_overview, plaid, treasury, treasury_models, yahoo_finance
-from portfolio.models import BrokerageAccount, BrokerConnection
+from portfolio.models import BrokerageAccount, BrokerConnection, HistoryJob
 
 
 
@@ -53,6 +53,7 @@ def _snapshot_equity(valuations, expected_account_count):
             account_count=Count("account_id"),
             external_flow=Sum("net_external_flow"),
             known_flow_count=Count("net_external_flow"),
+            estimated=Count("pk", filter=Q(status=AccountValuation.Status.ESTIMATED)),
             last_observed_at=Max("observed_at"),
             first_observed_at=Min("observed_at"),
         )
@@ -79,6 +80,7 @@ def _snapshot_equity(valuations, expected_account_count):
             else None
         )
         day["account_count"] += row["account_count"]
+        day["estimated"] = day.get("estimated", False) or bool(row["estimated"])
         day["observed_at"] = max(day["observed_at"], row["last_observed_at"])
         day["first_observed_at"] = min(day["first_observed_at"], row["first_observed_at"])
 
@@ -112,6 +114,7 @@ def _snapshot_equity(valuations, expected_account_count):
 
         points.append({
             "date": valuation_date.isoformat(),
+            "estimated": day["estimated"],
             "equity": day["equity"],
             "observed_at": day["observed_at"],
             "first_observed_at": day["first_observed_at"],
@@ -231,7 +234,7 @@ def dashboard(request):
             owner=request.user,
             provider=BrokerConnection.Provider.PLAID,
         )
-        .prefetch_related("accounts")
+        .select_related("historyjob").prefetch_related("accounts")
         .order_by("institution_name")
     )
     account_options = {
@@ -691,19 +694,22 @@ def plaid_exchange(request):
     except plaid.PlaidError as exc:
         return JsonResponse({"error": str(exc)}, status=502)
 
-    connection, _ = BrokerConnection.objects.get_or_create(
-        provider=BrokerConnection.Provider.PLAID,
-        provider_connection_id=item["item_id"],
-        defaults={
-            "owner": request.user,
-            "institution_name": "Linked brokerage",
-            "credential_ref": "",
-            "encrypted_access_token": cipher.encrypt(access_token.encode()).decode(),
-            "status": BrokerConnection.Status.ACTIVE,
-        },
-    )
-    if connection.owner_id != request.user.pk:
-        return JsonResponse({"error": "This Plaid Item is already linked."}, status=409)
+    with transaction.atomic():
+        connection, _ = BrokerConnection.objects.get_or_create(
+            provider=BrokerConnection.Provider.PLAID,
+            provider_connection_id=item["item_id"],
+            defaults={
+                "owner": request.user,
+                "institution_name": "Linked brokerage",
+                "credential_ref": "",
+                "encrypted_access_token": cipher.encrypt(access_token.encode()).decode(),
+                "status": BrokerConnection.Status.ACTIVE,
+            },
+        )
+        if connection.owner_id != request.user.pk:
+            return JsonResponse({"error": "This Plaid Item is already linked."}, status=409)
+
+        HistoryJob.objects.get_or_create(connection=connection, defaults={"due": timezone.now()})
 
     # Save the Item before fetching accounts so a follow-up sync can retry
     # if Plaid is temporarily unavailable after the token exchange.
@@ -742,3 +748,29 @@ def plaid_exchange(request):
             )
 
     return JsonResponse({"status": "linked"})
+
+
+@login_required
+@require_POST
+@transaction.atomic
+def rebuild_history(request, pk):
+    connection = get_object_or_404(
+        BrokerConnection.objects.select_for_update(), pk=pk, owner=request.user,
+        provider=BrokerConnection.Provider.PLAID, status=BrokerConnection.Status.ACTIVE,
+    )
+    job, _ = HistoryJob.objects.get_or_create(connection=connection)
+    if job.due is None:
+        job.state = "queued"
+        job.message = "Waiting for history worker"
+        job.due = timezone.now()
+        job.attempts = 0
+        job.save()
+    return redirect(reverse("dashboard", fragment="connections"))
+
+
+@login_required
+@require_GET
+@never_cache
+def history_status(request, pk):
+    job = get_object_or_404(HistoryJob, connection_id=pk, connection__owner=request.user)
+    return JsonResponse({"message": job.message, "pending": job.due is not None})

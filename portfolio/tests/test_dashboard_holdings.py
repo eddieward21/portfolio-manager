@@ -110,10 +110,14 @@ class DashboardHoldingsTests(TestCase):
         response = self.client.get(url, params)
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(Decimal(response.json()["points"][0]["equity"]["USD"]), 100)
+        self.assertFalse(response.json()["points"][0]["estimated"])
         headers = {"If-None-Match": response["ETag"]}
         self.assertEqual(self.client.get(url, params, headers=headers).status_code, 304)
-        self.valuation(self.account, day=3)
-        self.assertEqual(len(self.client.get(url, params, headers=headers).json()["points"]), 2)
+        earlier = self.valuation(self.account, day=1)
+        earlier.status = AccountValuation.Status.ESTIMATED
+        earlier.save(update_fields=["status"])
+        points = self.client.get(url, params, headers=headers).json()["points"]
+        self.assertEqual([point["estimated"] for point in points], [True, False])
         self.client.force_login(get_user_model().objects.create_user(username="unrelated"))
         self.assertEqual(self.client.get(url, params).status_code, 404)
 

@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from portfolio.integrations import bond_reference
 from portfolio.integrations.bond_snapshots import LIVE_KEY, publish
+from portfolio.integrations.ibkr_logging import FeedLog, coverage
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -60,7 +61,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         try:
-            from portfolio.integrations.bond_analytics import build_snapshot
+            from portfolio.integrations.bond_analytics import COVERAGE, build_snapshot
             from portfolio.integrations.ibkr_bonds import (
                 move_quote, subscribe_move,
                 connect_to_gateway, retry_missing, subscribe_bond, update_quote_mode,
@@ -115,6 +116,7 @@ class Command(BaseCommand):
                             quote["mode"] = "unavailable"
                             self.stderr.write(str(exc))
                     self.stdout.write(f"Connected to IB Gateway. Requested {len(subscriptions)} bond feeds.")
+                    log = FeedLog(self.stdout.write)
                     next_attempt = monotonic() + 12
                     data_type = 2
                     while ib.isConnected():
@@ -140,6 +142,20 @@ class Command(BaseCommand):
                         ):
                             last_snapshot.update(status="insufficient", curve=[])
                         last_snapshot["move"] = move_quote(move)
+                        rows = last_snapshot["securities"]
+                        indicative = {r["cusip"] for r in rows if r.get("indicative")}
+                        crosses = [f"{r.get('term') or r['cusip']} +{r['bid'] - r['ask']:.4f}"
+                                   for r in rows if r.get("indicative")]
+                        if not last_snapshot["curve"]:
+                            last_snapshot["curve_crosses"] = []
+                        log.report(
+                            now, coverage("Bonds", {row["cusip"]: row["status"]
+                                                   for row in last_snapshot["securities"]}),
+                            f"MOVE: {(last_snapshot['move'] or {}).get('status', 'no quote')}",
+                            f"Best maturity coverage: {last_snapshot['coverage']}/{len(COVERAGE)}",
+                            f"Curve: {last_snapshot['status']}" + (" calibrated" if last_snapshot["curve"] else ""),
+                            *(["Indicative crossed quotes: " + ", ".join(crosses)] if crosses else []),
+                        )
                         publish(cache, last_snapshot)
                         if monotonic() >= next_attempt:
                             # Renew old, unchanged feeds in normal mode, not as frozen quotes.
@@ -148,13 +164,13 @@ class Command(BaseCommand):
                                     if any(now - quote.get(side, now) >= timedelta(hours=1)
                                            for side in ("bid_at", "ask_at")):
                                         quote.clear()
-                            retry_missing(ib, subscriptions, quotes, data_type)
+                            retry_missing(ib, subscriptions, quotes, data_type, indicative)
                             # Try frozen, then delayed frozen, then resume normal streaming.
                             next_attempt = monotonic() + (300 if data_type == 4 else 12)
                             data_type = {2: 4, 4: 3, 3: 2}[data_type]
                         retry = 2
                 except (ConnectionError, OSError, TimeoutError) as exc:
-                    self.stderr.write(f"IB Gateway connection failed: {exc}")
+                    self.stderr.write(f"IB Gateway connection failed: {exc or type(exc).__name__}. Retry in {retry}s.")
                 finally:
                     if ib is not None:
                         ib.disconnect()

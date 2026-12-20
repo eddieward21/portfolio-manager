@@ -12,6 +12,7 @@ from django.utils import timezone
 from portfolio.integrations.ibkr_equities import (
     demand_key, fresh, regular_hours, stream_key, subscribe_equity,
 )
+from portfolio.integrations.ibkr_logging import FeedLog, coverage
 from portfolio.integrations.ibkr_market_overview import DEMAND, MarketOverview
 from portfolio.models import ResearchCompany
 
@@ -52,7 +53,7 @@ class Command(BaseCommand):
                     self.stream(ib, cache, starts, retry_after)
                     delay = 2
                 except OSError as exc:
-                    self.stderr.write(f"IBKR connection failed: {exc}")
+                    self.stderr.write(f"IBKR connection failed: {exc or type(exc).__name__}. Retry in {delay}s.")
                     sleep(delay)
                     delay = min(delay * 2, 60)
                 finally:
@@ -62,21 +63,30 @@ class Command(BaseCommand):
 
     def stream(self, ib, cache, starts, retry_after):
         active = {}
+        log = FeedLog(self.stdout.write)
         overview = None
         try:
             while ib.isConnected():
                 now = timezone.now()
                 wanted = requested_symbols(cache) if regular_hours(now) else set()
                 tick = monotonic()
+                sections = []
                 if cache.get(DEMAND) is True:
                     if overview is None:
                         overview = MarketOverview(ib, cache)
-                    overview.refresh(now, tick)
+                    sections.append(coverage("Indices", overview.refresh(now, tick)))
                 elif overview is not None:
                     overview.stop()
                     overview = None
                 if not wanted and overview is None:
+                    self.stdout.write("No active requests. Disconnecting until the next Equity request.")
                     return
+                if wanted:
+                    sections.append(coverage("Stocks", {
+                        symbol: "live" if symbol in active and fresh(cache.get(stream_key(symbol)), now)
+                        else "waiting for fresh bars" for symbol in wanted
+                    }))
+                log.report(now, *sections)
                 for symbol, until in list(retry_after.items()):
                     if until <= tick:
                         del retry_after[symbol]

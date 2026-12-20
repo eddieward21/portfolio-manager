@@ -1,6 +1,7 @@
 """Calculate bond marks and an indicative curve from current cash Treasury quotes."""
 
 from datetime import timedelta
+from decimal import Decimal
 from math import isfinite, log
 from zoneinfo import ZoneInfo
 
@@ -69,13 +70,28 @@ def _risk(bond, day_count, settlement, mid, curve):
     return result
 
 
-def _fit_curve(settlement, inputs):
+FROZEN_CROSS_TOLERANCE = Decimal("0.01")
+
+
+def indicative_cross(security, mode, bid, ask):
+    return (security["benchmark"] and security["asset_class"] == "UST"
+            and mode in ("frozen", "delayed frozen") and bid > ask
+            and Decimal(str(bid)) - Decimal(str(ask)) <= FROZEN_CROSS_TOLERANCE)
+
+
+def coverage_count(settlement, inputs):
     maturities = [bond.maturityDate() for bond, _ in inputs]
+    covered = 0
     for lo, hi in COVERAGE:
         start = settlement + ql.Period(lo, ql.Months)
         end = settlement + ql.Period(hi, ql.Months)
-        if not any(start <= day < end for day in maturities):
-            return None
+        covered += any(start <= day < end for day in maturities)
+    return covered
+
+
+def _fit_curve(settlement, inputs):
+    if coverage_count(settlement, inputs) != len(COVERAGE):
+        return None
     try:
         helpers = [ql.BondHelper(ql.QuoteHandle(ql.SimpleQuote(mid)), bond) for bond, mid in inputs]
         curve = ql.PiecewiseConvexMonotoneForward(settlement, helpers, CURVE_DAY_COUNT)
@@ -163,7 +179,11 @@ def _snapshot(securities, quotes, settlement, observed_at, max_age, history):
                         row[f"{side}_ytm"] = _ytm(bond, price, day_count, settlement) * 100
                     except RuntimeError:
                         continue
-            if _usable_price(bid) and _usable_price(ask) and bid <= ask:
+            if not (_usable_price(bid) and _usable_price(ask)):
+                continue
+            if eligible and indicative_cross(security, source_mode, bid, ask):
+                row["indicative"] = True
+            if bid <= ask or row.get("indicative"):
                 mid = (bid + ask) / 2
                 priced.append((row, bond, day_count, mid))
                 if (security["benchmark"] and eligible and ask - bid <= 0.5
@@ -198,6 +218,9 @@ def _snapshot(securities, quotes, settlement, observed_at, max_age, history):
 
     return {
         "status": source or "insufficient",
+        "coverage": max((coverage_count(settlement, marks) for marks in inputs.values()), default=0),
+        "curve_crosses": [row["term"] if "term" in row else row["cusip"] for row in rows
+                          if row.get("indicative") and row["status"] == source],
         "observed_at": observed_at.isoformat(),
         "curve": _curve_points(curves[source], settlement) if source else [],
         "historical": history,
