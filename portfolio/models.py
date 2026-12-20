@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 # Create your models here.
@@ -230,3 +233,25 @@ class ResearchCompany(models.Model):
                 name="portfolio_unique_research_company",
             )
         ]
+
+
+class RiskSettings(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    var_limit = models.DecimalField(
+        "One-day value at risk (VaR)", max_digits=6, decimal_places=2,
+        null=True, blank=True, validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    volatility_limit = models.DecimalField(
+        "Annualized volatility", max_digits=6, decimal_places=2,
+        null=True, blank=True, validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    drawdown_limit = models.DecimalField(
+        "Maximum drawdown", max_digits=5, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.01")), MaxValueValidator(100)],
+    )
+    sharpe_minimum = models.DecimalField(
+        "Minimum Sharpe ratio", max_digits=6, decimal_places=2, null=True, blank=True,
+    )
+    beta_maximum = models.DecimalField(
+        "Maximum portfolio beta", max_digits=6, decimal_places=2, null=True, blank=True,
+    )

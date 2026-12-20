@@ -1,0 +1,56 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Risk Control Center · Portfolio</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=risk-control-1">
+</head>
+<body>
+    <header class="site-header">
+        <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
+        <nav aria-label="Pages">
+            <a href="{% url 'dashboard' %}">Overview</a>
+            <a href="{% url 'equity' %}">Equity</a>
+            <a href="{% url 'bonds' %}">Bonds</a>
+        </nav>
+        {% include "portfolio/account_menu.html" %}
+    </header>
+
+    <main class="dashboard risk-control">
+        <div>
+            <h1>Risk Control Center</h1>
+            <p class="muted">Set limits for your portfolio. Leave a field blank to disable its limit.</p>
+        </div>
+        {% for message in messages %}
+            <p role="status" class="panel gain">{{ message }}</p>
+        {% endfor %}
+        <form method="post" class="panel">
+            {% csrf_token %}
+            <h2>Portfolio risk limits</h2>
+            {{ form.non_field_errors }}
+            {% for field in form %}
+                <div class="account">
+                    <div>
+                        <strong>{{ field.label_tag }}</strong>
+                        <p class="muted" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</p>
+                        {{ field.errors }}
+                    </div>
+                    <div>{{ field }}{% if field.name != "sharpe_minimum" and field.name != "beta_maximum" %} %{% endif %}</div>
+                </div>
+            {% endfor %}
+            <div class="section-heading">
+                <a href="{% url 'dashboard' %}">Cancel</a>
+                <button class="primary" type="submit">Save settings</button>
+            </div>
+        </form>
+        <section class="panel">
+            <h2>Alert thresholds</h2>
+            <p><strong>Warning</strong> · Within 10% of the limit on the safe side. For a zero limit, the margin is 0.10.</p>
+            <p><strong class="loss">Critical</strong> · At or below the Sharpe minimum, or at or above a maximum.</p>
+            <p class="muted">Alerts use the selected dashboard period. VaR alerts are not active yet.</p>
+        </section>
+    </main>
+</body>
+</html>

@@ -33,6 +33,7 @@ from portfolio.views import (
     research_company_data,
     research_price_history,
     research_search,
+    risk_control,
     treasury_curve_model,
 )
 
@@ -40,6 +41,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path("accounts/", include("allauth.urls")),
     path("dashboard/", dashboard, name="dashboard"),
+    path("risk-control/", risk_control, name="risk_control"),
     path("equity/", equity, name="equity"),
     path("equity/market-overview/", equity_market_overview, name="equity_market_overview"),
     path("equity/live-data/", equity_live_data, name="equity_live_data"),

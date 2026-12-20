@@ -4,12 +4,12 @@
 <html lang="en">
 <head>
     <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
-    <script src="{% static 'portfolio/dashboard.js' %}?v=holdings-1" defer></script>
+    <script src="{% static 'portfolio/dashboard.js' %}?v=metrics-5s" defer></script>
 
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Portfolio overview</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=holdings-1">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=risk-colors-1">
     <style>
         .metric-visibility {
             display: flex;
@@ -47,10 +47,7 @@
             <a href="{% url 'equity' %}">Equity</a>
             <a href="{% url 'bonds' %}">Bonds</a>
         </nav>
-        <form method="post" action="{% url 'account_logout' %}">
-            {% csrf_token %}
-            <button type="submit">Sign out</button>
-        </form>
+        {% include "portfolio/account_menu.html" %}
     </header>
 
     <main id="overview" class="dashboard">
@@ -158,7 +155,7 @@
                 <div class="section-heading">
                     <div>
                         <h2>Equity curve</h2>
-                        <small style="font-size: 0.8rem; font-weight: 400; color: #6b7280;">
+                        <small id="snapshot-time" class="muted">
                             {% if last_snapshot_at %}
                                 Latest complete snapshot:
                                 {% timezone "America/New_York" %}
@@ -168,9 +165,9 @@
                                 No complete snapshot yet
                             {% endif %}
                         </small>
+                        <small id="refresh-status" class="muted" data-user="{{ request.user.pk }}"> · Checks every 5s</small>
                     </div>
-                    {% if equity_by_currency %}
-                        <label for="equity-currency">
+                        <label for="equity-currency"{% if not equity_by_currency %} hidden{% endif %}>
                             Currency
                             <select id="equity-currency">
                                 {% for currency in equity_by_currency %}
@@ -178,7 +175,6 @@
                                 {% endfor %}
                             </select>
                         </label>
-                    {% endif %}
                     <label for="compare-sp500">
                         <input id="compare-sp500" type="checkbox">
                         Compare with S&amp;P 500 Total Return
@@ -213,10 +209,34 @@
         </div>
 
         <dl class="panel metrics risk">
-            <div><dt>Sharpe ratio (30-day SOFR)</dt><dd id="metric-sharpe">Unavailable</dd></div>
-            <div><dt id="metric-beta-label">Portfolio beta</dt><dd id="metric-beta">Unavailable</dd></div>
-            <div><dt>Max drawdown</dt><dd id="metric-drawdown">Unavailable</dd></div>
-            <div><dt>Annualized volatility</dt><dd id="metric-volatility">Unavailable</dd></div>
+            <div class="risk-card">
+                <dt>Sharpe ratio (30-day SOFR)</dt>
+                <dd id="metric-sharpe">Unavailable</dd>
+                {% if risk_limits.sharpe_minimum != None %}
+                    <dd class="risk-alert" data-limit="{{ risk_limits.sharpe_minimum|unlocalize }}" data-kind="minimum" aria-live="polite"></dd>
+                {% endif %}
+            </div>
+            <div>
+                <dt id="metric-beta-label">Portfolio beta</dt>
+                <dd id="metric-beta">Unavailable</dd>
+                {% if risk_limits.beta_maximum != None %}
+                    <dd class="risk-alert" data-limit="{{ risk_limits.beta_maximum|unlocalize }}" data-kind="maximum" aria-live="polite"></dd>
+                {% endif %}
+            </div>
+            <div class="risk-card">
+                <dt>Max drawdown</dt>
+                <dd id="metric-drawdown">Unavailable</dd>
+                {% if risk_limits.drawdown_limit %}
+                    <dd class="risk-alert" data-limit="{{ risk_limits.drawdown_limit|unlocalize }}" aria-live="polite"></dd>
+                {% endif %}
+            </div>
+            <div class="risk-card">
+                <dt>Annualized volatility</dt>
+                <dd id="metric-volatility">Unavailable</dd>
+                {% if risk_limits.volatility_limit %}
+                    <dd class="risk-alert" data-limit="{{ risk_limits.volatility_limit|unlocalize }}" aria-live="polite"></dd>
+                {% endif %}
+            </div>
         </dl>
 
         <section class="panel allocation">

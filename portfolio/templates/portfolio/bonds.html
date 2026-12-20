@@ -5,7 +5,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Bonds</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=risk-control-1">
     <script src="{% static 'portfolio/bonds_chart.js' %}?v=curve-models" defer></script>
     <link rel="stylesheet" href="{% static 'portfolio/market_overview.css' %}?v=bonds">
     <link rel="stylesheet" href="{% static 'portfolio/live_bonds.css' %}?v=history-fallback">
@@ -19,10 +19,7 @@
             <a href="{% url 'equity' %}">Equity</a>
             <a href="{% url 'bonds' %}" aria-current="page">Bonds</a>
         </nav>
-        <form method="post" action="{% url 'account_logout' %}">
-            {% csrf_token %}
-            <button type="submit">Sign out</button>
-        </form>
+        {% include "portfolio/account_menu.html" %}
     </header>
     <main class="dashboard">
         <h1>Bonds</h1>
