@@ -53,10 +53,13 @@ class PortfolioWorkerTests(TestCase):
         self.assertEqual(AccountValuation.objects.latest("valuation_date").net_external_flow, 0)
 
     def test_failed_reconciliation_rolls_back_holdings(self):
+        first = self.now
         self.poll(100)
+        self.assertEqual(BrokerConnection.objects.get().last_successful_sync_at, first)
         with patch.object(worker, "save_and_reconcile", side_effect=ValueError), self.assertRaises(ValueError):
             self.poll(200)
         self.assertEqual(AccountValuation.objects.get().net_equity, 100)
+        self.assertEqual(BrokerConnection.objects.get().last_successful_sync_at, first)
 
     def test_close_preserved_and_later_transactions_reconciled(self):
         self.now = self.now.replace(day=13, hour=18)
@@ -104,3 +107,26 @@ class PortfolioWorkerTests(TestCase):
         with patch.object(worker, "monotonic", return_value=55), patch.object(worker, "sleep") as wait:
             worker.limit_pages(times)
         wait.assert_called_once_with(6)
+
+    def test_risk_daily_and_retry(self):
+        cache = Mock()
+        cache.get.return_value = None
+        day = self.now.date()
+        with (patch.object(worker, "caches", {"market_data": cache}),
+              patch.object(worker, "monotonic", return_value=10) as clock,
+              patch.object(worker, "call_command", side_effect=[ValueError, None]) as sync):
+            def tick():
+                self.worker.schedule_risk(day)
+                self.worker.risk_thread.join(2)
+            tick()
+            tick()
+            self.assertEqual(sync.call_count, 1)
+            clock.return_value = 3611
+            tick()
+            tick()
+            self.assertEqual(sync.call_count, 2)
+            self.assertEqual(sync.call_args.args, ("sync_risk_data",))
+            cache.get.return_value = self.now
+            self.worker = worker.Command()
+            tick()
+            self.assertEqual(sync.call_count, 2)

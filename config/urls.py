@@ -17,6 +17,9 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from portfolio import paper_views
+from portfolio.monitoring import monitoring
+from portfolio.equity_risk import equity_risk
 from portfolio.views import (
     bonds,
     bonds_live_data,
@@ -43,7 +46,13 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path("accounts/", include("allauth.urls")),
     path("dashboard/", dashboard, name="dashboard"),
+    path("portfolio/mode/", paper_views.portfolio_mode, name="portfolio_mode"),
+    path("paper/quote/", paper_views.paper_quote, name="paper_quote"),
+    path("paper/order/", paper_views.paper_order, name="paper_order"),
+    path("paper/reset/", paper_views.paper_reset, name="paper_reset"),
+    path("monitoring/", monitoring, name="monitoring"),
     path("risk-control/", risk_control, name="risk_control"),
+    path("equity/risk/", equity_risk, name="equity_risk"),
     path("equity/", equity, name="equity"),
     path("equity/market-overview/", equity_market_overview, name="equity_market_overview"),
     path("equity/live-data/", equity_live_data, name="equity_live_data"),

@@ -1,0 +1,25 @@
+{% load l10n %}
+<dialog id="paper-ticket" class="panel" aria-labelledby="ticket-title">
+    <div class="section-heading">
+        <h2 id="ticket-title">Simulated market order</h2>
+        <button type="button" onclick="this.closest('dialog').close()" aria-label="Close ticket">×</button>
+    </div>
+    <p class="paper-mode">Paper trading · USD stocks and ETFs</p>
+    <form method="post" action="{% url 'paper_order' %}" data-url="{% url 'paper_quote' %}">
+        {% csrf_token %}
+        <input type="hidden" name="account_id" value="{{ paper_id|unlocalize }}">
+        <input type="hidden" name="request_id" value="{{ request_id }}">
+        <label>Symbol <input name="symbol" value="SPY" maxlength="20" required autocomplete="off" list="paper-symbols"></label>
+        <datalist id="paper-symbols">
+            {% for group in holding_groups %}{% for row in group.rows %}
+            <option value="{{ row.position.security.ticker }}"></option>
+            {% endfor %}{% endfor %}
+        </datalist>
+        <p role="status" id="paper-price"></p>
+        <label>Side <select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+        <label>Shares <input type="number" name="quantity" value="1" min="1" max="1000000000" step="1" required></label>
+        <p id="paper-estimate"></p>
+        <p class="muted">Filled at the latest live ask for buys or bid for sells. Prices may change before submission. No fees, margin or short sales.</p>
+        <button class="primary" disabled>Simulate trade</button>
+    </form>
+</dialog>

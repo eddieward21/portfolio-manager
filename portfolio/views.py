@@ -4,7 +4,7 @@ from django.shortcuts import render
 
 """Serve the signed-in user's portfolio dashboard."""
 
-from django.db.models import Count, Max, Min, Q, Sum
+from django.db.models import Count, Max, Min, Q
 
 from portfolio.models import (
     AccountValuation,
@@ -23,7 +23,9 @@ from bisect import bisect_right
 from datetime import time, timedelta, timezone as datetime_timezone
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
+from itertools import groupby
 from math import expm1, log1p
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django import forms
@@ -38,67 +40,50 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from portfolio.integrations.bond_snapshots import read_snapshot
+from portfolio.integrations.bond_snapshots import gateway_status, read_snapshot
 from portfolio.integrations import ibkr_equities, ibkr_market_overview, plaid, treasury, treasury_models, yahoo_finance
 from portfolio.models import BrokerageAccount, BrokerConnection, HistoryJob
+from portfolio.paper_trading import stale_symbols, summary as paper_summary
+from portfolio.portfolio_scope import is_paper, provider
 
 
 
 def _snapshot_equity(valuations, expected_account_count):
     """Build daily portfolio equity and performance from saved valuations."""
-    rows = (
-        valuations.values("valuation_date", "account__currency")
-        .annotate(
-            equity=Sum("net_equity"),
-            account_count=Count("account_id"),
-            external_flow=Sum("net_external_flow"),
-            known_flow_count=Count("net_external_flow"),
-            estimated=Count("pk", filter=Q(status=AccountValuation.Status.ESTIMATED)),
-            last_observed_at=Max("observed_at"),
-            first_observed_at=Min("observed_at"),
-        )
-        .order_by("valuation_date", "account__currency")
+    rows = valuations.order_by("valuation_date").values(
+        "valuation_date", "account_id", "account__currency", "net_equity",
+        "net_external_flow", "observed_at", "status",
     )
-
-    days = {}
-    for row in rows:
-        day = days.setdefault(
-            row["valuation_date"],
-            {
-                "equity": {},
-                "external_flow": {},
-                "account_count": 0,
-                "observed_at": row["last_observed_at"],
-                "first_observed_at": row["first_observed_at"],
-            },
-        )
-        currency = row["account__currency"]
-        day["equity"][currency] = row["equity"]
-        day["external_flow"][currency] = (
-            row["external_flow"]
-            if row["known_flow_count"] == row["account_count"]
-            else None
-        )
-        day["account_count"] += row["account_count"]
-        day["estimated"] = day.get("estimated", False) or bool(row["estimated"])
-        day["observed_at"] = max(day["observed_at"], row["last_observed_at"])
-        day["first_observed_at"] = min(day["first_observed_at"], row["first_observed_at"])
-
     points = []
     previous_date = None
     previous_equity = {}
+    covered = set()
 
-    for valuation_date, day in days.items():
-        if day["account_count"] != expected_account_count:
+    for valuation_date, group in groupby(rows.iterator(), key=lambda row: row["valuation_date"]):
+        entries = list(group)
+        present = {row["account_id"] for row in entries}
+        joining = present - covered
+        covered.update(present)
+        if present != covered:  # An already covered account is missing today.
             continue
+
+        equity, flows = {}, {}
+        for row in entries:
+            currency = row["account__currency"]
+            balance = row["net_equity"]
+            equity[currency] = equity.get(currency, 0) + balance
+            # First mark enters at day end. Never count both it and an opening deposit.
+            flow = balance if row["account_id"] in joining else row["net_external_flow"]
+            subtotal = flows.get(currency, 0)
+            flows[currency] = None if subtotal is None or flow is None else subtotal + flow
 
         daily_pnl = {}
         daily_return = {}
         pending_cash_flow = {}
         if previous_date == valuation_date - timedelta(days=1):
-            for currency, ending_equity in day["equity"].items():
+            for currency, ending_equity in equity.items():
                 starting_equity = previous_equity.get(currency)
-                flow = day["external_flow"][currency]
+                flow = flows[currency]
                 if starting_equity is None:
                     continue
                 if flow is None:
@@ -114,16 +99,17 @@ def _snapshot_equity(valuations, expected_account_count):
 
         points.append({
             "date": valuation_date.isoformat(),
-            "estimated": day["estimated"],
-            "equity": day["equity"],
-            "observed_at": day["observed_at"],
-            "first_observed_at": day["first_observed_at"],
+            "estimated": any(r["status"] == AccountValuation.Status.ESTIMATED for r in entries),
+            "partial_coverage": len(covered) < expected_account_count,
+            "equity": equity,
+            "observed_at": max(r["observed_at"] for r in entries),
+            "first_observed_at": min(r["observed_at"] for r in entries),
             "daily_pnl": daily_pnl,
             "daily_return": daily_return,
             "pending_cash_flow": pending_cash_flow,
         })
         previous_date = valuation_date
-        previous_equity = day["equity"]
+        previous_equity = equity
 
     return points
 
@@ -217,10 +203,12 @@ class RiskSettingsForm(forms.ModelForm):
 
 @login_required
 def risk_control(request):
-    limits = RiskSettings.objects.filter(owner=request.user).first()
+    if request.method == "POST" and (request.POST.get("mode", "live") == "paper") != is_paper(request):
+        return redirect("risk_control")
+    limits = RiskSettings.objects.filter(owner=request.user, paper=is_paper(request)).first()
     form = RiskSettingsForm(request.POST if request.method == "POST" else None, instance=limits)
     if request.method == "POST" and form.is_valid():
-        RiskSettings.objects.update_or_create(owner=request.user, defaults=form.cleaned_data)
+        RiskSettings.objects.update_or_create(owner=request.user, paper=is_paper(request), defaults=form.cleaned_data)
         messages.success(request, "Risk limits saved.")
         return redirect("risk_control")
     return render(request, "portfolio/risk_control.html", {"form": form})
@@ -232,7 +220,7 @@ def dashboard(request):
     connections = list(
         BrokerConnection.objects.filter(
             owner=request.user,
-            provider=BrokerConnection.Provider.PLAID,
+            provider=provider(request),
         )
         .select_related("historyjob").prefetch_related("accounts")
         .order_by("institution_name")
@@ -245,6 +233,9 @@ def dashboard(request):
         if account.is_active
     }
     selected_account = request.GET.get("account", "")
+    if (request.GET.get("refresh") == "metrics" and "mode" in request.GET
+            and request.GET["mode"] != request.session.get("portfolio_mode", "live")):
+        return JsonResponse({"changed": True}, status=409)
     if selected_account and selected_account not in account_options:
         raise Http404("Account not found")
     accounts = [account_options[selected_account]] if selected_account else list(account_options.values())
@@ -286,12 +277,17 @@ def dashboard(request):
         ).values_list("session_date", "close")
     } if equity_points else {}
     latest_equity = equity_points[-1] if equity_points else None
-    risk_limits = RiskSettings.objects.filter(owner=request.user).values(
+    risk_limits = RiskSettings.objects.filter(owner=request.user, paper=is_paper(request)).values(
         "sharpe_minimum", "beta_maximum", "drawdown_limit", "volatility_limit"
     ).first()
+    paper = is_paper(request)
+    paper_id = accounts[0].pk if paper and accounts else None
     if request.GET.get("refresh") == "metrics":
         response = JsonResponse({
             "user": str(request.user.pk),
+            "paper_id": paper_id,
+            "gateway": gateway_status(caches["market_data"], timezone.now()),
+            "stale": stale_symbols(valuations.latest("valuation_date")) if paper_id and latest_equity else [],
             "points": equity_points,
             "benchmark": benchmark_levels,
             "limits": risk_limits or {},
@@ -327,6 +323,9 @@ def dashboard(request):
         "portfolio/dashboard.html",
         {
             "broker_connections": connections,
+            "paper_id": paper_id,
+            "paper": paper_summary(latest_valuations.get()) if paper_id and latest_equity else None,
+            "request_id": uuid4() if paper_id else None,
             "risk_limits": risk_limits,
             "account_options": account_options,
             "selected_account": selected_account,
@@ -665,6 +664,8 @@ def research_price_history(request):
 @login_required
 @require_POST
 def plaid_link_token(request):
+    if is_paper(request):
+        raise Http404
     try:
         # Validate storage configuration before the user starts Link.
         plaid.token_cipher()
@@ -678,6 +679,8 @@ def plaid_link_token(request):
 @login_required
 @require_POST
 def plaid_exchange(request):
+    if is_paper(request):
+        raise Http404
     try:
         payload = json.loads(request.body)
     except (ValueError, UnicodeError):

@@ -4,8 +4,10 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Equity</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=risk-control-1">
+    <title>Equity{% if risk_page %} · Risk management{% endif %}</title>
+    <link rel="stylesheet" href="{% static 'portfolio/equity_risk.css' %}">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=paper-mode-1">
+    {% if not risk_page %}
     <link rel="stylesheet" href="{% static 'portfolio/equity_chart.css' %}">
     <script src="{% static 'portfolio/equity_indicators.js' %}" defer></script>
     <script src="{% static 'portfolio/research_chart.js' %}?v=ibkr-bars" defer></script>
@@ -28,7 +30,6 @@
         [data-news-toggle]:hover { background: #edf3ed; }
         #research, #company-news { scroll-margin-top: 16px; }
         .research-page {
-            width: calc(100% - 2rem);
             grid-template-columns: minmax(0, 1fr);
         }
 
@@ -81,6 +82,7 @@
         .research-quote strong { font-size: 1.75rem; }
         .research-quote small { flex-basis: 100%; }
     </style>
+    {% endif %}
 </head>
 <body>
     <header class="site-header">
@@ -92,14 +94,18 @@
         </nav>
         {% include "portfolio/account_menu.html" %}
     </header>
-    <main class="dashboard research-page">
+    <main class="dashboard {% if risk_page %}equity-risk{% else %}research-page{% endif %}">
         <div class="section-heading">
             <h1>Equity</h1>
-            <nav class="button-group" aria-label="Equity sections">
-                <a href="#research">Research</a>
-                <a href="#company-news">News</a>
+            <nav class="button-group equity-sections" aria-label="Equity sections">
+                <a href="{% url 'equity' %}#research">Research</a>
+                <a href="{% url 'equity' %}#company-news">News</a>
+                <a href="{% url 'equity_risk' %}" {% if risk_page %}aria-current="page"{% endif %}>Risk management</a>
             </nav>
         </div>
+        {% if risk_page %}
+        {% include "portfolio/equity_risk.html" %}
+        {% else %}
         <section class="panel market-overview" aria-label="IBKR market overview"
                  data-url="{% url 'equity_market_overview' %}">
             {% for symbol, label in market_indices %}
@@ -222,7 +228,9 @@
         </section>
         {% endif %}
         {% include "portfolio/news.html" with symbols=symbols only %}
+        {% endif %}
     </main>
+    {% if not risk_page %}
     <dialog id="research-remove-dialog" class="panel" aria-labelledby="research-remove-title"
             aria-describedby="research-remove-message">
         <h2 id="research-remove-title">Remove company?</h2>
@@ -233,5 +241,6 @@
             <button type="submit">Remove</button>
         </form>
     </dialog>
+    {% endif %}
 </body>
 </html>
