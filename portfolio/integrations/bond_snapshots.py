@@ -4,6 +4,24 @@ LIVE_KEY = "portfolio:fixed-income:live:v1"
 SAVED_KEY = "portfolio:fixed-income:saved:v1"
 
 
+def gateway_status(cache, now):
+    from datetime import datetime
+    from portfolio.paper_trading import session_open
+
+    snapshot = cache.get(LIVE_KEY) or {}
+    since = snapshot.get("offline_since")
+    if since is not None:
+        state = "attention" if now.timestamp() - since >= 300 else "reconnecting"
+        return {"state": state, "since": since}
+    if not snapshot or snapshot["status"] == "disconnected":
+        return {"state": "unknown"}
+    rows = snapshot["securities"]
+    fresh = sum(1 for row in rows if row["status"] == "live" and row.get("quote_at")
+                and 0 <= now.timestamp() - datetime.fromisoformat(row["quote_at"]).timestamp() <= 60)
+    state = "live" if fresh else "stale" if session_open(now) else "closed"
+    return {"state": state, "fresh": fresh, "total": len(rows)}
+
+
 def cached(row):
     return {**row, "status": "cached" if row.get("quote_at") else "unavailable"}
 

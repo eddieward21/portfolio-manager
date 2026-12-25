@@ -28,6 +28,37 @@ class DashboardHoldingsTests(TestCase):
             valuation_date=date(2026, 1, day),
         )
 
+    def test_new_account_preserves_returns_and_excludes_opening_balance(self):
+        self.valuation(self.account, 1)
+        self.latest.net_equity = 115
+        self.latest.net_external_flow = 5
+        self.latest.save()
+        other = self.make_account(self.owner, "New")
+        opening = self.valuation(other)
+        self.valuation(self.account, 3)
+        self.valuation(other, 3)
+        for flow in (None, 100):
+            opening.net_external_flow = flow
+            opening.save()
+            points = self.client.get(reverse("dashboard"), {"refresh": "metrics"}).json()["points"]
+            first, joined, pending = points
+            self.assertTrue(first["partial_coverage"])
+            self.assertFalse(joined["partial_coverage"])
+            self.assertEqual(Decimal(joined["equity"]["USD"]), 215)
+            self.assertEqual(Decimal(joined["daily_pnl"]["USD"]), 10)
+            self.assertEqual(Decimal(joined["daily_return"]["USD"]), Decimal("0.1"))
+            self.assertTrue(pending["pending_cash_flow"]["USD"])
+
+    def test_missing_existing_account_does_not_become_a_withdrawal(self):
+        other = self.make_account(self.owner, "Other")
+        self.valuation(other)
+        self.valuation(self.account, 3)
+        self.valuation(self.account, 4)
+        self.valuation(other, 4)
+        points = self.client.get(reverse("dashboard")).context["equity_points"]
+        self.assertEqual([p["date"] for p in points], ["2026-01-02", "2026-01-04"])
+        self.assertEqual(points[-1]["daily_return"], {})
+
     def add(self, ticker, amount, sector="", asset="equity", currency="USD", valuation=None):
         security, _ = Security.objects.get_or_create(
             provider="plaid", provider_security_id=ticker,

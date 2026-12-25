@@ -3,14 +3,17 @@
 from collections import defaultdict, deque
 from datetime import datetime, time, timedelta
 import os
+from threading import Thread
 from time import monotonic, sleep
 
 from django.conf import settings
 from django.core.cache import caches
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
-from django.db import close_old_connections, reset_queries, transaction
+from django.db import connections, close_old_connections, reset_queries, transaction
 from django.utils import timezone
+
+from portfolio.telemetry import report
 
 from portfolio.integrations import plaid
 from portfolio.integrations.ibkr_market_overview import DEMAND, snapshot, valid
@@ -20,7 +23,15 @@ from portfolio.models import AccountValuation, BenchmarkClose
 from .snapshot_plaid import connection_queryset, save_snapshots
 from .snapshot_plaid_close import holdings_ready, save_close
 from .sync_plaid_trades import save_and_reconcile
+from .sync_risk_data import LAST_SYNC
 from .sync_sp500 import SYMBOL
+
+
+def job_name(key):
+    if isinstance(key, tuple):
+        command, closing = key
+        return command + ("_close" if closing else "")
+    return key
 
 
 def sample_spx(now, cache):
@@ -40,6 +51,7 @@ def sample_spx(now, cache):
     key = {"symbol": "SPX", "session_date": day}
     if not BenchmarkClose.objects.filter(**key, close=quote["value"]).exists():
         BenchmarkClose.objects.update_or_create(**key, defaults={"close": quote["value"]})
+    report("SPX", success=True)
 
 
 def limit_pages(times):
@@ -61,12 +73,38 @@ class Command(BaseCommand):
         self.completed = {}
         self.retry = {}
 
+        self.risk_thread = None
+        self.next_risk_check = 0
+
+    def schedule_risk(self, day):
+        if self.risk_thread and self.risk_thread.is_alive():
+            return
+        if monotonic() < self.next_risk_check or self.completed.get("risk") == day:
+            return
+
+        def refresh():
+            try:
+                last = caches["market_data"].get(LAST_SYNC)
+                if not last or last.astimezone(NEW_YORK).date() < day:
+                    call_command("sync_risk_data", stdout=self.stdout, stderr=self.stderr)
+                self.completed["risk"] = day
+            except Exception as exc:
+                report("risk", "Retrying", error=exc)
+                self.stderr.write(f"Risk sync failed ({type(exc).__name__}). Retrying in one hour.")
+                self.next_risk_check = monotonic() + 3600
+            finally:
+                connections.close_all()
+
+        self.risk_thread = Thread(target=refresh, name="risk-sync", daemon=True)
+        self.risk_thread.start()
+
     def run_job(self, name, action):
         if monotonic() < self.retry.get(name, 0):
             return
         try:
             action()
         except Exception as exc:
+            report(job_name(name), "Retrying", error=exc)
             self.stderr.write(f"{name} failed ({type(exc).__name__}). Retrying in 60s.")
             self.retry[name] = monotonic() + 60
 
@@ -75,6 +113,7 @@ class Command(BaseCommand):
         if self.completed.get(key) != day:
             def run():
                 call_command(command, **options)
+                report(job_name(key), success=True)
                 self.completed[key] = day
             self.run_job(key, run)
 
@@ -90,6 +129,7 @@ class Command(BaseCommand):
                        and BenchmarkClose.objects.filter(symbol=SYMBOL, session_date=day).exists())
         credentials, collected, activity = {}, {}, {}
         for item in connections:
+            report("portfolio")
             pk = item.pk
             credentials[pk] = item.encrypted_access_token
             token = cipher.decrypt(item.encrypted_access_token.encode()).decode()
@@ -135,6 +175,8 @@ class Command(BaseCommand):
                     pk, credentials[pk], rows, securities, covered, first, day, updated,
                     import_activity=history or not previous or previous[2:] != (rows, securities),
                 )
+            locked.update(last_successful_sync_at=timezone.now())
+        report("Plaid", success=True)
         self.previous = {pk: (day, data[0], *activity[pk][:2]) for pk, data in collected.items()}
         self.completed["history"] = day
         if history:
@@ -144,6 +186,7 @@ class Command(BaseCommand):
             self.stdout.write(f"Verified portfolio close for {day}.")
 
     def tick(self):
+        report("portfolio")
         reset_queries()
         close_old_connections()
         now = timezone.now()
@@ -153,8 +196,10 @@ class Command(BaseCommand):
         if close and now >= close and not BenchmarkClose.objects.filter(symbol=SYMBOL, session_date=day).exists():
             self.daily("sync_sp500", day, session_date=day)
         self.run_job("Plaid", lambda: self.sync(day, close))
+        self.schedule_risk(day)
         for command in ("sync_sp500", "sync_sofr"):
             self.daily(command, day)
+        report("portfolio", success=True)
 
     def handle(self, *args, **options):
         windows = os.name == "nt"

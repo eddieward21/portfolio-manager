@@ -9,6 +9,8 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
 
+from portfolio.telemetry import report
+
 from portfolio.integrations.ibkr_equities import (
     demand_key, fresh, regular_hours, stream_key, subscribe_equity,
 )
@@ -17,8 +19,9 @@ from portfolio.integrations.ibkr_market_overview import DEMAND, MarketOverview
 from portfolio.models import ResearchCompany
 
 
-def requested_symbols(cache):
-    close_old_connections()
+def requested_symbols(cache, *, worker=True):
+    if worker:
+        close_old_connections()
     symbols = ResearchCompany.objects.order_by().values_list("ticker", flat=True).distinct()
     keys = {demand_key(symbol): symbol for symbol in symbols}
     return {keys[key] for key in cache.get_many(list(keys))} if keys else set()
@@ -43,8 +46,10 @@ class Command(BaseCommand):
         try:
             while True:
                 if not cache.get(DEMAND) and not (regular_hours(timezone.now()) and requested_symbols(cache)):
+                    report("equities", "Idle")
                     sleep(2)
                     continue
+                report("equities", "Connecting")
                 ib = IB()
                 try:
                     ib.connect(options["host"], options["port"], clientId=options["client_id"],
@@ -53,6 +58,7 @@ class Command(BaseCommand):
                     self.stream(ib, cache, starts, retry_after)
                     delay = 2
                 except OSError as exc:
+                    report("equities", "Retrying", error=exc)
                     self.stderr.write(f"IBKR connection failed: {exc or type(exc).__name__}. Retry in {delay}s.")
                     sleep(delay)
                     delay = min(delay * 2, 60)
@@ -86,6 +92,7 @@ class Command(BaseCommand):
                         symbol: "live" if symbol in active and fresh(cache.get(stream_key(symbol)), now)
                         else "waiting for fresh bars" for symbol in wanted
                     }))
+                report("equities", success=True)
                 log.report(now, *sections)
                 for symbol, until in list(retry_after.items()):
                     if until <= tick:

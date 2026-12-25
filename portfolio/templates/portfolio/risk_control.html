@@ -5,7 +5,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Risk Control Center · Portfolio</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=risk-control-1">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=paper-mode-1">
 </head>
 <body>
     <header class="site-header">
@@ -28,6 +28,7 @@
         {% endfor %}
         <form method="post" class="panel">
             {% csrf_token %}
+            <input type="hidden" name="mode" value="{{ request.session.portfolio_mode|default:'live' }}">
             <h2>Portfolio risk limits</h2>
             {{ form.non_field_errors }}
             {% for field in form %}
@@ -49,7 +50,9 @@
             <h2>Alert thresholds</h2>
             <p><strong>Warning</strong> · Within 10% of the limit on the safe side. For a zero limit, the margin is 0.10.</p>
             <p><strong class="loss">Critical</strong> · At or below the Sharpe minimum, or at or above a maximum.</p>
-            <p class="muted">Alerts use the selected dashboard period. VaR alerts are not active yet.</p>
+            <p class="muted">Dashboard alerts use the selected period. The
+                <a href="{% url 'equity_risk' %}?view=var">Equity VaR check</a> compares a fixed
+                95% simulation of modeled holdings against your portfolio budget for the selected history.</p>
         </section>
     </main>
 </body>

@@ -322,3 +322,22 @@ def fetch_price_chart(symbol, chart_range):
         "points": [{"time": round(stamp.timestamp() * 1000), "price": price}
                    for stamp, price in points],
     }
+
+
+def fetch_risk_prices(symbol, start, end):
+    ticker = yf.Ticker(symbol)
+    frame = ticker.history(
+        start=start.isoformat(), end=(end + timedelta(days=1)).isoformat(),
+        interval="1d", auto_adjust=False, actions=False, timeout=12, raise_errors=True,
+    )
+    if frame.empty or ticker.history_metadata.get("currency") != "USD":
+        raise ValueError("No USD price history")
+    result = {}
+    for stamp, row in frame.iterrows():
+        day = stamp.date()
+        close, adjusted = float(row["Close"]), float(row["Adj Close"])
+        if (day in result or not start <= day <= end
+                or not all(isfinite(v) and v > 0 for v in (close, adjusted))):
+            raise ValueError(f"Invalid or duplicate price on {day}")
+        result[day] = (close, adjusted)
+    return result

@@ -12,6 +12,7 @@ from .management.commands.sync_plaid_trades import (
     EXTERNAL_CASH, optional_decimal, transaction_kind,
 )
 from .models import InvestmentTransaction
+from .telemetry import report
 
 DAY = timedelta(days=1)
 ZERO = Decimal(0)
@@ -70,6 +71,7 @@ def read_events(rows, securities):
 
 
 def prices(details, start, end):
+    report("history", "Processing")
     usd(details)
     symbol = details.get("ticker_symbol")
     crypto = details.get("type") == "cryptocurrency"

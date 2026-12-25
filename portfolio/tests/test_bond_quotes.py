@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 
 from portfolio.integrations.bond_analytics import build_snapshot
 from portfolio.integrations.bond_reference import treasury_benchmarks
-from portfolio.integrations.bond_snapshots import LIVE_KEY, publish, read_snapshot
+from portfolio.integrations.bond_snapshots import LIVE_KEY, gateway_status, publish, read_snapshot
 from portfolio.integrations.ibkr_bonds import retry_missing, stream_contract
 
 
@@ -220,3 +220,21 @@ class BondQuoteTests(SimpleTestCase):
         self.assertEqual(result["value"], 4.15)
         self.assertAlmostEqual(result["change"], 24)
         cache.set.assert_called_once()
+
+
+class GatewayStatusTests(SimpleTestCase):
+    def test_disconnect_and_recovery(self):
+        cache = LocMemCache(self.id(), {})
+        now = datetime(2026, 12, 14, 16, tzinfo=timezone.utc)
+        self.assertEqual(gateway_status(cache, now)["state"], "unknown")
+        cache.set(LIVE_KEY, {"status": "disconnected", "offline_since": now.timestamp()})
+        self.assertEqual(gateway_status(cache, now + timedelta(seconds=299))["state"], "reconnecting")
+        self.assertEqual(gateway_status(cache, now + timedelta(seconds=300))["state"], "attention")
+        row = {"status": "live", "quote_at": now.isoformat()}
+        cache.set(LIVE_KEY, {"status": "live", "securities": [row]})
+        self.assertEqual(gateway_status(cache, now)["state"], "live")
+        self.assertEqual(gateway_status(cache, now + timedelta(seconds=61))["state"], "stale")
+        row["status"] = "frozen"
+        cache.set(LIVE_KEY, {"status": "frozen", "securities": [row]})
+        self.assertEqual(gateway_status(cache, now)["state"], "stale")
+        self.assertEqual(gateway_status(cache, now + timedelta(hours=7))["state"], "closed")

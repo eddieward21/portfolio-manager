@@ -7,6 +7,8 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
+from portfolio.telemetry import report
+
 from portfolio.history import Review, collect
 from portfolio.integrations import plaid
 from portfolio.models import AccountValuation, BrokerageAccount, HistoryJob, HoldingSnapshot, InvestmentTransaction, Security
@@ -79,6 +81,8 @@ def publish(job, original, result):
         pending = []
         checks = 0
         for day, (total, cash, flow, lines) in history.items():
+            if day.day == 1:
+                report("history", "Processing")
             record = existing.get(day)
             if record:
                 if record.status == AccountValuation.Status.CONFIRMED or record.is_close_snapshot:
@@ -123,12 +127,15 @@ def run_one():
     job = claim()
     if not job:
         return False
+    report("history", "Processing")
     try:
         connection = job.connection
         token = plaid.token_cipher().decrypt(connection.encrypted_access_token.encode()).decode()
         result = collect(token, timezone.now().astimezone(NEW_YORK).date())
         publish(job, connection, result)
+        report("history", success=True)
     except Exception as exc:
+        report("history", "Retrying", error=exc)
         delay = {1: 5, 2: 60, 3: 360}.get(job.attempts)
         message = str(exc) if isinstance(exc, Review) else f"History unavailable ({type(exc).__name__})"
         HistoryJob.objects.filter(pk=job.pk, lease=job.lease).update(
@@ -152,4 +159,5 @@ class Command(BaseCommand):
             if options["once"]:
                 return
             if not processed:
+                report("history", "Idle")
                 time.sleep(10)

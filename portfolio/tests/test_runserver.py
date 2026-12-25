@@ -21,5 +21,5 @@ class WorkerTests(SimpleTestCase):
             spawn.assert_not_called()
             command.run(no_workers=False)
         self.assertEqual([c.args[0][-1] for c in spawn.call_args_list], list(WORKERS))
-        self.assertEqual(spawn.return_value.terminate.call_count, 4)
-        self.assertEqual(spawn.return_value.wait.call_count, 4)
+        self.assertEqual(spawn.return_value.terminate.call_count, len(WORKERS))
+        self.assertEqual(spawn.return_value.wait.call_count, len(WORKERS))

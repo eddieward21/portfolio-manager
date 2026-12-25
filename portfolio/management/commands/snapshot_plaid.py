@@ -84,7 +84,17 @@ def save_snapshots(connection_id, payload, observed_at, *, midnight_date=None, m
         ):
             continue
 
-        manual_flow = existing.net_external_flow if existing and not existing.plaid_flow_reconciled else None
+        current_equity = decimal_value(current)
+        # Keep manual flows and let transaction reconciliation revise unchanged intraday marks.
+        preserve_flow = existing is not None and (
+            not existing.plaid_flow_reconciled
+            or (
+                existing.net_equity == current_equity
+                and existing.status == AccountValuation.Status.PROVISIONAL
+                and market_close_date is None
+                and midnight_date is None
+            )
+        )
         valuation, _ = AccountValuation.objects.update_or_create(
             account=account,
             valuation_date=valuation_date,
@@ -93,10 +103,10 @@ def save_snapshots(connection_id, payload, observed_at, *, midnight_date=None, m
                 "market_session": market_close_date,
                 "is_close_snapshot": market_close_date is not None,
                 "is_midnight_snapshot": midnight_date is not None,
-                "net_equity": decimal_value(current),
+                "net_equity": current_equity,
                 "cash_value": None,
-                "net_external_flow": manual_flow,
-                "plaid_flow_reconciled": False,
+                "net_external_flow": existing.net_external_flow if preserve_flow else None,
+                "plaid_flow_reconciled": existing.plaid_flow_reconciled if preserve_flow else False,
                 "status": AccountValuation.Status.PROVISIONAL,
             },
         )

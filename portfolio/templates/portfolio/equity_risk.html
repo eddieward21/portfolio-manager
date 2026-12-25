@@ -1,0 +1,165 @@
+<div class="section-heading">
+    <div>
+        <h2>Risk management</h2>
+        <p class="muted">US equities · Fama–French five-factor model</p>
+    </div>
+    <form class="filters" method="get">
+        <label>History
+            <select name="days">
+                {% for value, label in horizons %}
+                <option value="{{ value }}" {% if days == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Confidence
+            <select name="confidence">
+                <option value="95" {% if confidence == "95" %}selected{% endif %}>95%</option>
+                <option value="99" {% if confidence == "99" %}selected{% endif %}>99%</option>
+            </select>
+        </label>
+        <input type="hidden" name="view" value="var">
+        <button class="primary" name="run" value="{{ next_run|default:1 }}">Run VaR simulation</button>
+    </form>
+</div>
+<nav class="risk-tabs" aria-label="Risk management views">
+    {% for key, label in tabs %}
+    <a href="?confidence={{ confidence }}&amp;run={{ run }}&amp;days={{ days }}&amp;view={{ key }}" {% if key == view_name %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+</nav>
+<small>Last complete risk data sync · {{ last_sync|date:"Y-m-d H:i T"|default:"Unknown" }}</small>
+{% if problem %}
+<section class="panel"><h2>Calibration unavailable</h2><p>{{ problem }}</p>
+    <p class="muted">Check your connected accounts and historical data, or try a shorter window.</p>
+</section>
+{% else %}
+<dl class="metrics risk panel">
+    <div><dt>Portfolio value</dt><dd>{{ capital }}</dd><small>{{ positions|length }} modeled positions</small></div>
+    <div><dt>Market sensitivity</dt><dd>{{ model.loadings.market_excess|floatformat:2 }}</dd><small>Weighted market loading</small></div>
+    <div><dt>Variation explained</dt><dd>{{ fit }}</dd><small>Equity R² · {{ days }} trading days</small></div>
+    <div><dt>One-day VaR · {{ confidence }}%</dt>
+        <dd class="var-loss">${{ simulation.loss|floatformat:"2g" }}</dd>
+        <small>{{ simulation.percent|floatformat:2 }}% of modeled equities</small>
+    </div>
+</dl>
+<section class="panel var-budget">
+    <a href="{% url 'risk_control' %}">One-day VaR limit · 95%</a>
+    {% if budget %}
+        <strong class="budget-{{ budget.status }}">{{ budget.status }}</strong>
+        <p>Modeled loss ${{ budget.loss|floatformat:"2g" }} · Budget ${{ budget.budget|floatformat:"2g" }}
+            ({{ budget.limit }}% of total portfolio value)</p>
+        <small>Fixed reference run for the selected history.
+            {% if budget.partial %}Partial coverage. Whole-portfolio risk is unknown.{% endif %}
+        </small>
+    {% else %}
+        <span>No limit set</span>
+    {% endif %}
+</section>
+<details class="scope">
+    <summary>Model covers {{ coverage }} of portfolio value · {{ modeled }} USD · Holdings {{ snapshot }} · Factors {{ start }} to {{ end }}</summary>
+    <p>Weights and risk estimates apply only to the modeled positions. Excluded holdings</p>
+    {% for item in excluded %}<span>{{ item.ticker|default:"Unknown" }} ({{ item.reason }}){% if not forloop.last %} · {% endif %}</span>{% empty %}None{% endfor %}
+</details>
+{% if view_name == "overview" %}
+<div class="risk-split">
+    <section class="panel"><h2>Impact of a +1% factor move</h2>
+        <p class="muted">One factor at a time, in USD, for modeled equities.</p>
+        {% for name, impact, width, negative in bars %}
+        <div class="section-heading">{{ name }} <b>{{ impact }}</b></div>
+        <div class="impact"><i {% if negative %}class="negative"{% endif %} style="width:{{ width }}%"></i></div>
+        {% endfor %}
+    </section>
+    <section class="panel"><h2>Your largest modeled holding</h2>
+        <h3>{{ largest.ticker }} · {{ largest.weight }}</h3>
+        <p>{{ largest.ticker }} represents {{ largest.value }} of modeled equities. Its market loading is {{ largest.market|floatformat:2 }}.</p>
+        <p class="explanation">The five factors explain {{ fit }} of variation in historical excess returns at today’s weights. Residual volatility captures movements the factors missed.</p>
+        <p>Annualized volatility {{ volatility }} · Residual volatility {{ residual }}</p>
+        <a href="?confidence={{ confidence }}&amp;run={{ run }}&amp;days={{ days }}&amp;view=loadings">Explore factor loadings →</a>
+    </section>
+</div>
+{% elif view_name == "stress" %}
+{% load static %}
+<div class="risk-split" id="stress-test">
+    <section class="panel">
+        <div class="section-heading">
+            <h2>Factor shocks</h2>
+            <button type="button" id="reset-shocks">Reset shocks</button>
+        </div>
+        <p class="muted">Move one or more factors to estimate a one-day change in modeled equities.</p>
+        {% for name, code in headers %}
+        <label class="shock">{{ name }} ({{ code }}) <b></b>
+            <input type="range" min="-10" max="10" step="0.1" value="{% if forloop.first %}-3{% else %}0{% endif %}">
+        </label>
+        {% endfor %}
+        <small>Linear estimates hold other influences constant. Excluded holdings are outside this scenario.</small>
+    </section>
+    <section class="panel risk-matrix">
+        <h2>Modeled equity impact</h2>
+        <div aria-live="polite">
+            <h3 id="shock-total"></h3>
+            <p>Estimated value · <strong id="shock-value"></strong></p>
+        </div>
+        <table>
+            <thead><tr><th>Holding</th><th>Move</th><th>Change</th></tr></thead>
+            <tbody>{% for item in stress_positions %}
+                <tr><th scope="row">{{ item.ticker }}</th><td></td><td></td></tr>
+            {% endfor %}</tbody>
+        </table>
+    </section>
+</div>
+{{ stress_positions|json_script:"stress-positions" }}
+<script defer src="{% static 'portfolio/equity_stress.js' %}"></script>
+{% elif view_name == "var" %}
+<div class="risk-split">
+    <section class="panel">
+        <h2>One-day profit &amp; loss</h2>
+        <svg viewBox="0 0 500 200" role="img" aria-label="Simulated daily profit and loss in USD. Red marks the worst {{ simulation.tail }} percent.">
+            <g transform="translate(0 165) scale(1 -1)">
+                {% for x, height, red in simulation.bars %}
+                <rect x="{{ x }}" width="9" height="{{ height }}" fill="#25765c"/>
+                <rect x="{{ x }}" width="9" height="{{ red }}" fill="#b13434"/>
+                {% endfor %}
+            </g>
+            <path d="M250 0V170" stroke="currentColor" stroke-dasharray="4 4"/>
+            <path d="M{{ simulation.marker }} 0V170" stroke="#b13434" stroke-width="2"/>
+            <text y="190">−${{ simulation.extent|floatformat:"0g" }}</text>
+            <text x="250" y="190" text-anchor="middle">$0</text>
+            <text x="500" y="190" text-anchor="end">+${{ simulation.extent|floatformat:"0g" }}</text>
+        </svg>
+        <small>Red marks the worst {{ simulation.tail }}% of days and the {{ confidence }}% cutoff.</small>
+    </section>
+    <section class="panel">
+        <h2>Expected shortfall</h2>
+        <h3 class="var-loss">${{ simulation.shortfall|floatformat:"2g" }}</h3>
+        <p>Average loss in the worst {{ simulation.tail }}% of simulated days. Larger losses are possible.</p>
+        <p class="explanation">Run {{ run }} · 10,000 trials for modeled equities. Each combines a historical day’s five factors and risk-free rate with fitted alpha and an independently sampled portfolio residual.</p>
+    </section>
+</div>
+{% else %}
+<section class="panel risk-matrix">
+    <div class="section-heading"><h2>{{ matrix_title }}</h2>
+        <nav class="button-group" aria-label="Matrix display">
+            {% for key, label in modes %}
+            <a href="?confidence={{ confidence }}&amp;run={{ run }}&amp;days={{ days }}&amp;view={{ view_name }}&amp;mode={{ key }}" {% if key == mode %}aria-current="page"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </nav>
+    </div>
+    <p class="muted">{{ description }}</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="{{ matrix_title }}">
+        <table><thead><tr><th>{% if loading %}Holding{% else %}Factor{% endif %}</th>
+            {% if loading %}<th>Weight</th>{% endif %}
+            {% for name, code in headers %}<th>{{ name }}<small>{{ code }}</small></th>{% endfor %}
+            {% if loading %}<th>R²</th>{% endif %}
+        </tr></thead><tbody>
+        {% for row in rows %}
+        <tr><th scope="row">{{ row.ticker }}</th>{% if loading %}<td>{{ row.weight }}</td>{% endif %}
+            {% for number, color in row.cells %}<td style="background:{{ color }}">{{ number }}</td>{% endfor %}
+            {% if loading %}<td>{{ row.fit }}</td>{% endif %}
+        </tr>
+        {% endfor %}
+        </tbody></table>
+    </div>
+    <small>Negative <i class="gradient"></i> Positive</small>
+    {% if loading %}<p class="explanation">{{ contributor.ticker }} contributes most to market sensitivity. Its {{ contributor.weight }} weight × {{ contributor.market|floatformat:2 }} loading contributes {{ contributor.contribution|floatformat:2 }}.</p>{% endif %}
+</section>
+{% endif %}
+{% endif %}

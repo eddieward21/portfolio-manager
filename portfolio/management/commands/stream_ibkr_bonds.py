@@ -13,6 +13,8 @@ from django.core.cache import caches
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from portfolio.telemetry import report
+
 from portfolio.integrations import bond_reference
 from portfolio.integrations.bond_snapshots import LIVE_KEY, publish
 from portfolio.integrations.ibkr_logging import FeedLog, coverage
@@ -74,9 +76,11 @@ class Command(BaseCommand):
         securities, history, reference_date = [], None, None
         refresh_after = 0
         last_snapshot = {"curve": [], "historical": None, "securities": [], "observed_at": None}
+        offline_since = None
         retry = 2
         try:
             while True:
+                report("bonds")
                 today = timezone.localdate(timezone=NEW_YORK)
                 if today != reference_date and monotonic() >= refresh_after:
                     try:
@@ -157,6 +161,8 @@ class Command(BaseCommand):
                             *(["Indicative crossed quotes: " + ", ".join(crosses)] if crosses else []),
                         )
                         publish(cache, last_snapshot)
+                        report("bonds", success=True)
+                        offline_since = None
                         if monotonic() >= next_attempt:
                             # Renew old, unchanged feeds in normal mode, not as frozen quotes.
                             if data_type == 3:
@@ -169,13 +175,19 @@ class Command(BaseCommand):
                             next_attempt = monotonic() + (300 if data_type == 4 else 12)
                             data_type = {2: 4, 4: 3, 3: 2}[data_type]
                         retry = 2
+                    if ib.isConnected():  # Planned reference refresh
+                        continue
+                    report("bonds", "Retrying", error=ConnectionError())
                 except (ConnectionError, OSError, TimeoutError) as exc:
+                    report("bonds", "Retrying", error=exc)
                     self.stderr.write(f"IB Gateway connection failed: {exc or type(exc).__name__}. Retry in {retry}s.")
                 finally:
                     if ib is not None:
                         ib.disconnect()
 
-                cache.set(LIVE_KEY, {**last_snapshot, "status": "disconnected"}, timeout=120)
+                offline_since = offline_since or timezone.now().timestamp()
+                cache.set(LIVE_KEY, {**last_snapshot, "status": "disconnected",
+                                     "offline_since": offline_since}, timeout=120)
                 sleep(retry)
                 retry = min(retry * 2, 60)
         except KeyboardInterrupt:

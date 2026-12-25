@@ -95,6 +95,29 @@ class SnapshotPlaidTests(TestCase):
         self.assertEqual(holding.market_value, Decimal("1000"))
         self.assertEqual(holding.price_as_of, date(2026, 12, 8))
 
+    def test_intraday_refresh_preserves_only_applicable_flows(self):
+        self.run_snapshot(1250, self.observed_at, [])
+        valuation = AccountValuation.objects.get()
+        cases = [
+            # Previous flow, Plaid flag, refreshed balance, expected flow, expected flag
+            (0, True, 1250, 0, True),
+            (500, True, 1250, 500, True),
+            (None, False, 1250, None, False),
+            (500, True, 1300, None, False),
+            (40, False, 1350, 40, False),
+        ]
+        for minute, (flow, reconciled, balance, expected, flag) in enumerate(cases, 1):
+            with self.subTest(flow=flow, balance=balance):
+                valuation.net_external_flow = flow
+                valuation.plaid_flow_reconciled = reconciled
+                valuation.save(update_fields=["net_external_flow", "plaid_flow_reconciled"])
+                observed = self.observed_at + timedelta(minutes=minute)
+                self.run_snapshot(balance, observed, [])
+                valuation.refresh_from_db()
+                self.assertEqual(valuation.observed_at, observed)
+                self.assertEqual(valuation.net_external_flow, expected)
+                self.assertEqual(valuation.plaid_flow_reconciled, flag)
+
     def test_same_day_retry_replaces_holdings_and_preserves_confirmed_value(self):
         self.run_snapshot(
             1250,

@@ -314,15 +314,33 @@ function drawChart() {
 
     const flowStatus = document.querySelector("#cash-flow-status");
     document.querySelector("#estimated-history").hidden = !snapshots.some(point => point.estimated);
-    flowStatus.hidden = !snapshots.slice(1).some((point) => point.pending_cash_flow?.[currency]);
+    // Keep current balances visible, but never compound across an unknown interval.
+    const stop = snapshots.findIndex((point, i) => i > 0 && (
+        point.pending_cash_flow?.[currency] ||
+        Date.parse(point.date) - Date.parse(snapshots[i - 1].date) !== 86_400_000
+    ));
+    const performance = stop < 0 ? snapshots : snapshots.slice(0, stop);
+    const notices = [];
+    if (snapshots.some(point => point.partial_coverage)) {
+        notices.push("Coverage varies. Each account enters at its first recorded balance, excluded from gains.");
+    }
+    if (stop > 0) {
+        const reason = snapshots[stop].pending_cash_flow?.[currency]
+            ? "Cash-flow reconciliation pending" : "Missing daily valuation";
+        notices.push(performance.length > 1
+            ? `Performance through ${performance.at(-1).date}. ${reason}.`
+            : `Performance unavailable. ${reason}.`);
+    }
+    flowStatus.textContent = notices.join(" ");
+    flowStatus.hidden = !notices.length;
 
-    updateSnapshotMetrics(snapshots, currency);
-    updateSnapshotRiskMetrics(snapshots, currency);
+    updateSnapshotMetrics(performance, currency);
+    updateSnapshotRiskMetrics(performance, currency);
 
     const startDate = startInput.value || snapshots[0]?.date;
-    const endDate = endInput.value || snapshots[snapshots.length - 1]?.date;
+    const performanceEnd = performance.at(-1)?.date;
     const matchedPoints = currency === "USD"
-        ? comparisonPoints(snapshots, startDate, endDate)
+        ? comparisonPoints(performance, startDate, performanceEnd)
         : [];
     const beta = calculateBeta(matchedPoints);
     const estimated = matchedPoints.some((point) => point.estimated);
@@ -335,7 +353,7 @@ function drawChart() {
     const comparisonRequested = comparisonInput.checked;
     const compare = comparisonRequested && matchedPoints.length >= 2;
     const series = compare
-        ? comparisonSeries(snapshots, matchedPoints[0], startDate, endDate)
+        ? comparisonSeries(performance, matchedPoints[0], startDate, performanceEnd)
         : null;
     const points = series?.portfolio ?? snapshots.map(({ date, equity }) => ({
         date,
@@ -539,7 +557,60 @@ function applyMetrics({points, benchmark, limits}) {
 const refreshStatus = document.querySelector("#refresh-status");
 const metricsUrl = new URL(location.href);
 metricsUrl.searchParams.set("refresh", "metrics");
+metricsUrl.searchParams.set("mode", refreshStatus.dataset.paper ? "paper" : "live");
+
+async function refreshPaperPanels() {
+    const response = await fetch(location.href, {cache: "no-store", signal: AbortSignal.timeout(10000)});
+    if (!response.ok || response.redirected) return location.assign(location.pathname);
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (page.querySelector("#refresh-status")?.dataset.paper !== refreshStatus.dataset.paper) {
+        return location.assign(location.pathname);
+    }
+    for (const selector of ["#connections", ".allocation", "#trades", "#holdings"]) {
+        const panel = document.querySelector(selector);
+        if (panel.contains(document.activeElement)) continue;
+        const replacement = page.querySelector(selector);
+        if (panel.isEqualNode(replacement)) continue;
+        panel.replaceWith(replacement);
+        if (selector === ".allocation") setupSectorCharts();
+        if (selector === "#holdings") {
+            for (const field of ["input", "[data-asset-filter]", "[data-sector-filter]"]) {
+                const input = replacement.querySelector(field);
+                if (input) input.value = panel.querySelector(field)?.value ?? "";
+            }
+            setupHoldings(replacement);
+        }
+    }
+}
+
 let refreshing = false;
+const gatewayStatus = document.querySelector("#gateway-status");
+const alerts = document.querySelector("#gateway-alerts");
+let notifiedSince;
+function showGateway({state, fresh, total, since}) {
+    const messages = {
+        live: `IBKR connected · ${fresh} of ${total} bond quotes live within 60s`,
+        closed: "IBKR connected · Outside regular US equity hours · No fresh live bond quotes",
+        stale: "IBKR connected · No fresh live bond quotes in the last 60 seconds",
+        unknown: "IBKR status unavailable · Check the bond worker",
+        reconnecting: "IBKR bond feed disconnected · Reconnecting…",
+        attention: "IBKR bond feed offline for 5+ minutes. Check Gateway on the Windows VM. Sign-in may be required. Retrying…",
+    };
+    gatewayStatus.textContent = messages[state];
+    gatewayStatus.className = state === "live" ? "gain" : state === "closed" ? "muted" : "loss";
+    if (state === "attention" && since !== notifiedSince && window.Notification?.permission === "granted") {
+        notifiedSince = since;
+        try {
+            new Notification("Check IB Gateway", {body: messages[state], tag: "ibkr-offline"});
+        } catch { /* Some browsers only support notifications through a service worker. */ }
+    }
+}
+alerts.hidden = window.Notification?.permission !== "default";
+alerts.onclick = async () => {
+    alerts.hidden = (await Notification.requestPermission()) !== "default";
+    metricsTag = null;
+    refreshMetrics();
+};
 let metricsTag;
 async function refreshMetrics() {
     if (document.hidden || refreshing) return;
@@ -549,15 +620,22 @@ async function refreshMetrics() {
             cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
             headers: metricsTag ? {"If-None-Match": metricsTag} : {},
         });
+        if (response.status === 409 || response.status === 404) return location.assign(location.pathname);
         if (response.status !== 304) {
             if (!response.ok) throw new Error("Dashboard unavailable");
             const data = await response.json();
             if (data.user !== refreshStatus.dataset.user) return location.reload();
+            if (String(data.paper_id ?? "") !== refreshStatus.dataset.paper) return location.assign(location.pathname);
+            showGateway(data.gateway);
+            if (data.paper_id) await refreshPaperPanels();
             applyMetrics(data);
             metricsTag = response.headers.get("ETag");
         }
         refreshStatus.textContent = " · Checks every 5s";
     } catch {
+        metricsTag = null;
+        gatewayStatus.textContent = "IBKR status unavailable · Dashboard refresh failed";
+        gatewayStatus.className = "muted";
         refreshStatus.textContent = " · Refresh failed, retrying";
     } finally {
         refreshing = false;

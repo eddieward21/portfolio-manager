@@ -15,6 +15,7 @@ class BrokerConnection(models.Model):
     class Provider(models.TextChoices):
         SCHWAB = "schwab", "Schwab API"
         PLAID = "plaid", "Plaid"
+        PAPER = "paper", "Paper trading"
 
     class Status(models.TextChoices):
         ACTIVE = "active", "Active"
@@ -237,7 +238,12 @@ class ResearchCompany(models.Model):
 
 
 class RiskSettings(models.Model):
-    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    paper = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["owner", "paper"], name="risk_owner_mode")]
+
     var_limit = models.DecimalField(
         "One-day value at risk (VaR)", max_digits=6, decimal_places=2,
         null=True, blank=True, validators=[MinValueValidator(Decimal("0.01"))],
@@ -266,3 +272,28 @@ class HistoryJob(models.Model):
     attempts = models.PositiveSmallIntegerField(default=0)
     lease = models.UUIDField(null=True)
     report = models.JSONField(default=dict)
+
+
+class FactorReturn(models.Model):
+    """Daily US FF5 and risk-free returns in decimal units (0.01 = 1%)."""
+    session_date = models.DateField(primary_key=True)
+    market_excess = models.FloatField()
+    size = models.FloatField()
+    value = models.FloatField()
+    profitability = models.FloatField()
+    investment = models.FloatField()
+    risk_free = models.FloatField()
+
+
+class SecurityPrice(models.Model):
+    """USD daily prices for risk estimation, separate from brokerage marks."""
+    security = models.ForeignKey(Security, on_delete=models.CASCADE, related_name="risk_prices")
+    session_date = models.DateField()
+    source_symbol = models.CharField(max_length=64)
+    close = models.FloatField()
+    adjusted_close = models.FloatField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["security", "session_date"], name="risk_security_day"),
+        ]

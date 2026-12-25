@@ -29,6 +29,13 @@ tiles unavailable. Cached quotes retain their timestamps when the feed stops.
 
 ## Windows deployment
 
+On the VM, sign in to IB Gateway and select **Settings → Configure → Lock and Exit → Auto Restart**.
+Keep the Windows session signed in when disconnecting Remote Desktop. Gateway can restart daily
+for up to a week between Sunday sign-ins. Reboots or security prompts can require earlier approval.
+See the [IBKR Gateway guide](https://www.interactivebrokers.com/support/faq/content/ib-gateway-41571362).
+The dashboard uses the bond worker as a Gateway indicator. Browser alerts require permission
+and an open, visible dashboard. Check Gateway after five minutes of failed reconnects.
+
 The existing PortfolioManagerDjango task must run
 `.venv\Scripts\python.exe -m waitress --listen=127.0.0.1:8000 config.wsgi:application`
 from either `C:\apps\portfolio-manager` or its `current` directory.
@@ -42,3 +49,25 @@ stay at the root. The task definition is unchanged.
 Push to main to deploy. To switch back, use Actions → Rollback Portfolio Manager
 on main and enter a verified local release ID (for example `14-1`).
 An incompatible database schema blocks rollback before the running app stops.
+
+## Paper trading
+
+Apply migrations and select **Paper trading** next to the profile icon. Each user
+starts with $1,000,000 of virtual cash. Reset archives that account and its trades.
+The simulator only reads IBKR market data. Keep Gateway's read-only API enabled.
+Fills require a live two-sided USD stock or ETF quote during regular NYSE hours.
+Buys use the ask, sells the bid, and valuations use the midpoint. The simulator
+assumes immediate whole-share fills without fees, margin or market impact.
+
+The project's runserver starts the paper worker automatically. For standalone
+deployments, run one worker with the same database and shared market-data cache.
+
+```sh
+.venv313/bin/python manage.py stream_paper_portfolio --port 4001 --client-id 73
+```
+
+Use the configured Gateway port and a unique `IBKR_PAPER_QUOTES_CLIENT_ID`.
+Keep the worker running to capture daily valuations. Overnight positions retain
+their last marks until Yahoo Finance supplies the day's corporate action data
+and a fresh IBKR price arrives. The simulator credits dividends on the ex-date.
+The existing risk data sync supplies historical prices for eligible holdings.

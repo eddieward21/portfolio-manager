@@ -242,3 +242,25 @@ th:nth-child(n + 4), td:nth-child(n + 4) { text-align: right; }
     .sector-layout { grid-template-columns: minmax(0, 1fr); }
     #holdings .filters label { width: 100%; justify-content: space-between; }
 }
+
+.portfolio-menu { gap: 10px; }
+.paper-mode { background: #fff1d5; color: #824e06; border-color: #ecd2a2; }
+.paper-banner { order: 2; width: 100%; text-align: center; padding: 6px; border-radius: 6px; }
+#paper-ticket { width: min(410px, 94vw); color: var(--ink); }
+#paper-ticket::backdrop { background: #10291e66; }
+#paper-ticket form, #paper-ticket label { display: grid; gap: 8px; }
+#paper-ticket form { gap: 14px; }
+#paper-ticket .paper-mode { margin: 12px 0; padding: 8px; }
+#paper-ticket input[name="symbol"] { text-transform: uppercase; }
+
+#monitor-results { display: grid; gap: 16px; min-width: 0; grid-template-columns: 100%; }
+.monitor-stats { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center; }
+.monitor-stats p { color: var(--muted); }
+.monitor-stats strong { font-size: 1.75rem; }
+#monitor .monitor-ok { color: #087041; }
+#monitor .monitor-error { color: #a12c2c; }
+#monitor .warning, #monitor .monitor-warning { color: #905500; }
+#monitor .monitor-idle { color: var(--muted); }
+#monitor .table-scroll { margin: 10px 0; }
+#monitor td:first-child { font-weight: 600; }
+#monitor td:last-child { white-space: normal; min-width: 14rem; }

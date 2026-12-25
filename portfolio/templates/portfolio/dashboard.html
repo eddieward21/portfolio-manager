@@ -3,14 +3,18 @@
 <!doctype html>
 <html lang="en">
 <head>
+    {% if paper_id %}
+    <script src="{% static 'portfolio/paper_trade.js' %}" defer></script>
+    {% else %}
     <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
-    <script src="{% static 'portfolio/dashboard.js' %}?v=history-source" defer></script>
+    {% endif %}
+    <script src="{% static 'portfolio/dashboard.js' %}?v=gateway-1" defer></script>
 
     <script src="{% static 'portfolio/history.js' %}" defer></script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Portfolio overview</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=risk-colors-1">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=paper-mode-1">
     <style>
         .metric-visibility {
             display: flex;
@@ -55,8 +59,13 @@
         <div class="section-heading">
             <div>
                 <h1>Portfolio overview</h1>
-                <p class="muted">Sample data</p>
+                <p class="muted" role="status" id="gateway-status">Checking IBKR bond feed…</p>
+                <button id="gateway-alerts" type="button" hidden>Enable IBKR browser alerts</button>
+                {% if paper_id %}<p class="muted">Simulated USD cash account · $1,000,000 starting capital</p>{% endif %}
             </div>
+            {% if paper_id %}
+                <button class="primary" onclick="document.getElementById('paper-ticket').showModal()">Place simulated trade</button>
+            {% else %}
                 <form id="plaid-link-form"
                     data-link-token-url="{% url 'plaid_link_token' %}"
                     data-exchange-url="{% url 'plaid_exchange' %}">
@@ -64,7 +73,12 @@
                     <button class="primary" type="submit">+ Connect brokerage</button>
                     <p id="plaid-link-status" role="status" aria-live="polite"></p>
                 </form>
+            {% endif %}
         </div>
+        {% for message in messages %}
+            <p role="status" class="panel {% if message.tags == 'error' %}loss{% else %}gain{% endif %}">{{ message }}</p>
+        {% endfor %}
+        {% if paper_id %}{% include "portfolio/paper_trade.html" %}{% endif %}
 
         <section class="panel filters" aria-label="Portfolio filters">
             <form method="get" style="max-width: 100%">
@@ -167,7 +181,7 @@
                                 No complete snapshot yet
                             {% endif %}
                         </small>
-                        <small id="refresh-status" class="muted" data-user="{{ request.user.pk }}"> · Checks every 5s</small>
+                        <small id="refresh-status" class="muted" data-user="{{ request.user.pk }}" data-paper="{% if paper_id %}{{ paper_id|unlocalize }}{% endif %}"> · Checks every 5s</small>
                     </div>
                         <label for="equity-currency"{% if not equity_by_currency %} hidden{% endif %}>
                             Currency
@@ -191,19 +205,30 @@
             </section>
 
             <section id="connections" class="panel accounts">
+                {% if paper_id %}
+                <h2>Paper account</h2>
+                <div class="account">Available cash <strong>${{ paper.cash|floatformat:"2g" }}</strong></div>
+                <div class="account">Positions <strong>${{ paper.invested|floatformat:"2g" }}</strong></div>
+                <div class="account">Total P&amp;L <strong>${{ paper.total|floatformat:"2g" }}</strong></div>
+                <div class="account">Unrealized P&amp;L <strong>${{ paper.unrealized|floatformat:"2g" }}</strong></div>
+                <div class="account">Realized P&amp;L <strong>${{ paper.realized|floatformat:"2g" }}</strong></div>
+                <p class="muted">IBKR midpoint marks · Average-cost P&amp;L</p>
+                {% if paper.stale %}<p role="status">Last known prices · {{ paper.stale|join:", " }}</p>{% endif %}
+                <form method="post" action="{% url 'paper_reset' %}" onsubmit="return confirm('Archive this simulated account and start over with $1,000,000?')">
+                    {% csrf_token %}
+                    <input type="hidden" name="account_id" value="{{ paper_id|unlocalize }}">
+                    <button name="confirm" value="reset">Reset paper account</button>
+                </form>
+                {% else %}
                 <h2>Connected accounts</h2>
 
                 {% for connection in broker_connections %}
                     <h3>{{ connection.institution_name }}</h3>
 
                     {% if connection.status == "active" %}
-                        <form method="post" action="{% url 'rebuild_history' connection.pk %}">
-                            {% csrf_token %}
-                            <button {% if connection.historyjob.due %}disabled{% endif %}>Rebuild up to 2 years</button>
-                            <span role="status" {% if connection.historyjob.due %}data-history="{% url 'history_status' connection.pk %}"{% endif %}>
-                                {{ connection.historyjob.message }}
-                            </span>
-                        </form>
+                        <span role="status" {% if connection.historyjob.due %}data-history="{% url 'history_status' connection.pk %}"{% endif %}>
+                            {{ connection.historyjob.message }}
+                        </span>
                     {% endif %}
                     {% for account in connection.accounts.all %}
                         <div class="account">
@@ -219,6 +244,7 @@
                 {% empty %}
                     <p class="muted">Connect a brokerage to see your accounts here.</p>
                 {% endfor %}
+                {% endif %}
             </section>
         </div>
 
