@@ -1,0 +1,23 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'portfolio/equity_backtest.css' %}">
+<section id="equity-backtest" data-user="{{ user.pk }}">
+    <div class="row title">
+        <div>
+            <h2>Equity backtesting</h2>
+            <p class="muted">Research stocks with synthetic monthly returns. No live prices or orders.</p>
+        </div>
+        <div class="pair">
+            <button id="library">Saved results <span class="count" id="total"></span></button>
+            <button id="new">＋ New test</button>
+        </div>
+    </div>
+    <div id="steps" class="steps"></div>
+    <div role="status" id="message"></div>
+    <div id="screen"></div>
+    {% if not stocks %}
+        <p><a href="{% url 'equity' %}#research">Add stocks in Research</a> to build your universe.</p>
+    {% endif %}
+    {{ stocks|json_script:"research-symbols" }}
+    <noscript>Enable JavaScript to build and run a backtest.</noscript>
+</section>
+<script defer src="{% static 'portfolio/equity_backtest.js' %}"></script>

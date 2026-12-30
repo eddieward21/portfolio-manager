@@ -19,7 +19,8 @@ if (panel) {
     const tools = panel.querySelector("#intraday-tools");
     const barInfo = panel.querySelector("#bar-info");
     const colors = {sma50: "#a65a00", sma200: "#7745a3", vwap: "#007687"};
-    const enabled = new Set(["volume"]);
+    const enabled = new Set();
+    const candleButton = tools.querySelector("#candles");
     const marketClock = new Intl.DateTimeFormat("en-US", {
         timeZone: "America/New_York", hourCycle: "h23", hour: "2-digit", minute: "2-digit",
         second: "2-digit", timeZoneName: "short",
@@ -100,7 +101,9 @@ if (panel) {
         context.textBaseline = "middle";
 
         const prices = data.points.map((point) => point.price);
-        const candles = data.bars?.length;
+        const candles = candleButton.getAttribute("aria-pressed") === "true" && data.bars?.length;
+        barInfo.hidden = !candles;
+        chart.onpointermove = chart.onpointerleave = null;
         if (candles) {
             data.bars.forEach((bar, index) => {
                 prices.push(bar.low, bar.high);
@@ -200,6 +203,7 @@ if (panel) {
         const intraday = range === "1D";
         const canStream = intraday && activeToggle.dataset.saved === "true";
         let history, stream, lastGood;
+        let ticks = [], session, since = 0;
         let historyFailed = false, connecting = canStream;
         let pollTimer, historyTimer, expiry;
         let renderedHistory;
@@ -225,7 +229,8 @@ if (panel) {
             source.hidden = !intraday || (!result && !lastGood && !connecting);
             source.dataset.mode = live ? "live" : connecting ? "connecting" : cached ? "cached" : "historical";
             source.textContent = live ? "● Live · IBKR · " + marketClock.format(stream.as_of)
-                : connecting ? "Connecting to IBKR…" : cached ? "Cached · Last available" : "Historical · Yahoo Finance";
+                : connecting ? "Connecting to IBKR…" : cached ? "Cached · Last available"
+                : history?.finalized ? "Daily close · Yahoo Finance" : "Historical · Yahoo Finance";
             if (result) {
                 lastGood = result;
                 if (live || result !== renderedHistory) render(result);
@@ -251,6 +256,11 @@ if (panel) {
             try {
                 history = await read(panel.dataset.url, {range}, 20000);
                 historyFailed = false;
+                if (history.finalized && session && history.last_date >= session) {
+                    stream = null;
+                    ticks = [];
+                    since = 0;
+                }
             } catch {
                 historyFailed = true;
             }
@@ -262,12 +272,17 @@ if (panel) {
         async function poll() {
             try {
                 const started = performance.now();
-                const result = await read(panel.dataset.liveUrl, {}, 4500);
+                const result = await read(panel.dataset.liveUrl, {since}, 4500);
                 if (signal.aborted) return;
                 const remaining = result.remaining_ms - (performance.now() - started);
                 stream = result.status === "live" && result.symbol === symbol && remaining > 0 ? result : null;
                 clearTimeout(expiry);
                 if (stream) {
+                    if (session !== result.session) ticks = [];
+                    session = result.session;
+                    ticks.push(...result.points);
+                    since = result.as_of;
+                    stream.points = ticks;
                     expiry = setTimeout(() => {
                         stream = null;
                         refresh();
@@ -279,7 +294,7 @@ if (panel) {
             if (signal.aborted) return;
             connecting = false;
             refresh();
-            pollTimer = setTimeout(poll, 5000);
+            pollTimer = setTimeout(poll, 4000);
         }
 
         refresh();
@@ -287,10 +302,21 @@ if (panel) {
         if (canStream) poll();
     }
 
+    candleButton.onclick = () => {
+        const show = candleButton.getAttribute("aria-pressed") !== "true";
+        candleButton.setAttribute("aria-pressed", show);
+        if (!show) {
+            enabled.clear();
+            for (const button of tools.querySelectorAll("[data-indicator]")) button.setAttribute("aria-pressed", false);
+        }
+        draw();
+    };
+
     for (const button of tools.querySelectorAll("[data-indicator]")) {
         const key = button.dataset.indicator;
         if (colors[key]) button.style.setProperty("--indicator", colors[key]);
         button.addEventListener("click", () => {
+            candleButton.setAttribute("aria-pressed", true);
             if (enabled.has(key)) enabled.delete(key);
             else enabled.add(key);
             button.setAttribute("aria-pressed", String(enabled.has(key)));

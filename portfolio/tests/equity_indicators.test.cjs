@@ -42,3 +42,18 @@ test("moving averages require a full window and VWAP excludes earlier sessions",
     assert.equal(indicators(bars)[1].sma50, null);
     assert.equal(indicators([{...bar, volume: 0}])[0].vwap, null);
 });
+
+test("five-second prices replace overlapping price points without changing candle count", () => {
+    const points = [[time + 15000, 102], [time + 20000, 104]];
+    const result = merge(history, {...live, points});
+    assert.deepEqual(result.points.map(p => p.price), [102, 104]);
+    assert.equal(result.bars.length, 1);
+    assert.equal(result.change, 8);
+});
+
+test("stored close supplies the live baseline before history arrives", () => {
+    const result = merge(null, {...live, previous_close: 100, baseline_date: "2026-12-10"});
+    assert.equal(result.change, 4);
+    assert.equal(result.change_percent, .04);
+    assert.equal(result.baseline_date, "2026-12-10");
+});

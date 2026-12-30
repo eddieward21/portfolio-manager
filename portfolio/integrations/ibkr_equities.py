@@ -2,9 +2,12 @@
 
 from datetime import time
 from math import isfinite
-from zoneinfo import ZoneInfo
+from functools import lru_cache
 
-NEW_YORK = ZoneInfo("America/New_York")
+from portfolio.market_calendar import NEW_YORK, market_close
+
+session_close = lru_cache(maxsize=16)(market_close)
+HOUR = 3_600_000
 FRESH_SECONDS = 15
 LEASE_SECONDS = 20
 
@@ -19,7 +22,34 @@ def stream_key(symbol):
 
 def regular_hours(now):
     local = now.astimezone(NEW_YORK)
-    return local.weekday() < 5 and time(9, 30) <= local.time() < time(16)
+    close = session_close(local.date())
+    return close is not None and time(9, 30) <= local.time() and now < close
+
+
+def point_key(symbol, hour):
+    return f"portfolio:equity:points:{symbol}:{hour}"
+
+
+def append_point(cache, symbol, snapshot):
+    # Only rewrite the current hour. Publish the candle cursor after its point.
+    stamp = snapshot["as_of"]
+    hour = stamp // HOUR
+    key = point_key(symbol, hour)
+    points = cache.get(key) or []
+    points.append((stamp, snapshot["bars"][-1]["close"]))
+    cache.set(key, points, 86400)
+    snapshot.setdefault("first_hour", hour)
+    cache.set(stream_key(symbol), snapshot, 86400)
+
+
+def read_points(cache, symbol, snapshot, since):
+    end = snapshot["as_of"]
+    if since >= end:
+        return []
+    first = max(snapshot.get("first_hour", end // HOUR), since // HOUR)
+    keys = [point_key(symbol, hour) for hour in range(first, end // HOUR + 1)]
+    chunks = cache.get_many(keys)
+    return [(t, price) for key in keys for t, price in chunks.get(key, []) if since < t <= end]
 
 
 def fresh(snapshot, now):
@@ -79,7 +109,7 @@ def subscribe_equity(ib, symbol, cache):
         del current[:-1]
         if result:
             snapshot = result
-            cache.set(key, snapshot, timeout=86400)
+            append_point(cache, symbol, snapshot)
 
     bars.updateEvent.connect(update, keep_ref=True)
     return bars

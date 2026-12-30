@@ -228,6 +228,15 @@ class ResearchCompany(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     ticker = models.CharField(max_length=20)
 
+    company_name = models.CharField(max_length=255, blank=True)
+    sector = models.CharField(max_length=255, blank=True)
+    industry = models.CharField(max_length=255, blank=True)
+
+    @staticmethod
+    def metadata(data):
+        fields = ("company_name", "sector", "industry")
+        return {k: data[k] for k in fields if data.get(k) and data[k] != "Unclassified"}
+
     class Meta:
         constraints = [
             models.UniqueConstraint(
@@ -275,13 +284,22 @@ class HistoryJob(models.Model):
 
 
 class FactorReturn(models.Model):
-    """Daily US FF5 and risk-free returns in decimal units (0.01 = 1%)."""
+    """Daily US FF5, momentum and risk-free returns in decimal units (0.01 = 1%)."""
     session_date = models.DateField(primary_key=True)
     market_excess = models.FloatField()
     size = models.FloatField()
     value = models.FloatField()
     profitability = models.FloatField()
     investment = models.FloatField()
+    momentum = models.FloatField(null=True)
+    jp_market_excess = models.FloatField(null=True)
+    manufacturing = models.FloatField(null=True)
+    business_equipment = models.FloatField(null=True)
+    energy = models.FloatField(null=True)
+    short_rate = models.FloatField(null=True)
+    curve_level = models.FloatField(null=True)
+    curve_slope = models.FloatField(null=True)
+    curve_curvature = models.FloatField(null=True)
     risk_free = models.FloatField()
 
 
@@ -297,3 +315,30 @@ class SecurityPrice(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["security", "session_date"], name="risk_security_day"),
         ]
+
+
+class OptionWatchlist(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    conid = models.BigIntegerField()
+    underlying = models.CharField(max_length=20)
+    expiration = models.DateField()
+    strike = models.DecimalField(max_digits=18, decimal_places=6)
+    right = models.CharField(max_length=1, choices=[("C", "Call"), ("P", "Put")])
+    multiplier = models.PositiveIntegerField(default=100)
+    exchange = models.CharField(max_length=20)
+    trading_class = models.CharField(max_length=32)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "conid"], name="unique_user_option_contract")
+        ]
+
+
+class ResearchClose(models.Model):
+    """One USD close per research symbol and exchange session. Null until reconciled."""
+    ticker = models.CharField(max_length=20)
+    session_date = models.DateField()
+    close = models.FloatField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["ticker", "session_date"], name="research_ticker_session")]

@@ -1,0 +1,24 @@
+.fx-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(385px, 1fr); gap: 16px; }
+.fx-grid .panel { min-width: 0; }
+#fx .metrics { grid-template-columns: repeat(5, 1fr); }
+#fx dt, #fx th { font-size: 12px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+#fx dd { font-size: clamp(18px, 2vw, 25px); }
+#fx .muted, #fx td small { color: var(--muted); font-size: 13px; }
+#fx td small { display: block; font-size: 11px; }
+#fx #feed, #fx table, #history-status { margin-top: 12px; }
+#fx #chart { width: 100%; margin: 14px 0; }
+#fx text { fill: var(--muted); font-size: 13px; }
+#fx :is(td, th):not(:first-child) { text-align: right; }
+#fx td { padding: 8px 5px; }
+#fx tbody tr { cursor: pointer; }
+#fx tbody tr:hover, #fx tr.active { background: #edf4ee; }
+#fx td button { padding: 4px; font-weight: 600; }
+#fx td svg { vertical-align: middle; }
+@media (max-width: 960px) {
+    .fx-grid { grid-template-columns: 100%; }
+    #fx .metrics { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 600px) {
+    #fx .metrics { grid-template-columns: 1fr 1fr; }
+    #fx text { font-size: 19px; }
+}

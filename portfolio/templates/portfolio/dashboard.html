@@ -14,7 +14,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Portfolio overview</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=paper-mode-1">
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
     <style>
         .metric-visibility {
             display: flex;
@@ -45,15 +45,7 @@
     </style>
 </head>
 <body>
-    <header class="site-header">
-        <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
-        <nav aria-label="Pages">
-            <a href="{% url 'dashboard' %}" aria-current="page">Overview</a>
-            <a href="{% url 'equity' %}">Equity</a>
-            <a href="{% url 'bonds' %}">Bonds</a>
-        </nav>
-        {% include "portfolio/account_menu.html" %}
-    </header>
+    {% include "portfolio/navbar.html" with active="dashboard" %}
 
     <main id="overview" class="dashboard">
         <div class="section-heading">

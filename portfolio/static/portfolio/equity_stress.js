@@ -14,10 +14,12 @@
 
     function update() {
         const shocks = inputs.map(input => {
-            const percent = input.valueAsNumber.toFixed(1) + "%";
+            const bps = input.hasAttribute("data-bps");
+            const sigma = input.hasAttribute("data-sigma");
+            const percent = sigma ? input.valueAsNumber.toFixed(1) + "σ" : bps ? input.value + " bp" : input.valueAsNumber.toFixed(1) + "%";
             input.previousElementSibling.textContent = percent;
             input.setAttribute("aria-valuetext", percent);
-            return input.valueAsNumber / 100;
+            return sigma ? input.valueAsNumber : input.valueAsNumber / (bps ? 10000 : 100);
         });
         let total = 0;
         positions.forEach(({value, beta}, index) => {

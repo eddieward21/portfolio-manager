@@ -4,25 +4,17 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Bonds</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=paper-mode-1">
+    <title>Fixed Income</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
     <script src="{% static 'portfolio/bonds_chart.js' %}?v=curve-models" defer></script>
     <link rel="stylesheet" href="{% static 'portfolio/market_overview.css' %}?v=bonds">
     <link rel="stylesheet" href="{% static 'portfolio/live_bonds.css' %}?v=history-fallback">
     <script src="{% static 'portfolio/live_bonds.js' %}?v=bond-received" defer></script>
 </head>
 <body>
-    <header class="site-header">
-        <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
-        <nav aria-label="Pages">
-            <a href="{% url 'dashboard' %}">Overview</a>
-            <a href="{% url 'equity' %}">Equity</a>
-            <a href="{% url 'bonds' %}" aria-current="page">Bonds</a>
-        </nav>
-        {% include "portfolio/account_menu.html" %}
-    </header>
+    {% include "portfolio/navbar.html" with active="bonds" %}
     <main class="dashboard">
-        <h1>Bonds</h1>
+        <h1>Fixed Income</h1>
         <div id="live-bonds" data-url="{% url 'bonds_live_data' %}">
             <section class="panel market-overview" aria-label="Fixed income market overview">
                 {% for label in bond_tiles %}

@@ -2,6 +2,7 @@
 
 import os
 from collections import deque
+from threading import Event, Thread
 from time import monotonic, sleep
 
 from django.core.cache import caches
@@ -10,6 +11,7 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from portfolio.telemetry import report
+from portfolio.research_closes import close_loop
 
 from portfolio.integrations.ibkr_equities import (
     demand_key, fresh, regular_hours, stream_key, subscribe_equity,
@@ -42,6 +44,8 @@ class Command(BaseCommand):
         starts = deque()
         retry_after = {}
         delay = 2
+        stop = Event()
+        Thread(target=close_loop, args=(stop,), daemon=True, name="research-closes").start()
         self.stdout.write("Waiting for Equity page or chart requests.")
         try:
             while True:
@@ -66,6 +70,8 @@ class Command(BaseCommand):
                     ib.disconnect()
         except KeyboardInterrupt:
             return
+        finally:
+            stop.set()
 
     def stream(self, ib, cache, starts, retry_after):
         active = {}

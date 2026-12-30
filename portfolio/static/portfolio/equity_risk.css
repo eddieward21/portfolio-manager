@@ -2,9 +2,24 @@ nav.equity-sections, .risk-matrix nav { background: #e9ece5; padding: 4px; borde
 .equity-sections a, .risk-matrix nav a { text-decoration: none; padding: 8px 12px; font-size: 14px; font-weight: 600; border-radius: 7px; }
 .equity-sections a:hover, .risk-matrix nav a:hover { background: #fffefa; }
 .equity-sections a[aria-current], .risk-matrix nav a[aria-current] { background: var(--green); color: white; }
-.risk-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); overflow: auto; white-space: nowrap; }
-.risk-tabs :is(a,button) { padding: 10px 4px; text-decoration: none; font-weight: 600; color: var(--muted); background: none; border: none; }
-.risk-tabs a[aria-current], .risk-tabs a:hover { color: var(--green); box-shadow: inset 0 -3px var(--green); }
+.risk-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; }
+.risk-tabs a, .model-options a { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.risk-tabs a { display: flex; gap: 9px; align-items: center; text-decoration: none; color: inherit; font-weight: 600; }
+.risk-tabs span { flex: none; border: 1px solid var(--line); border-radius: 50%; padding: 5px 10px; }
+.risk-tabs small { display: block; font-weight: 400; }
+.risk-tabs a[aria-current], .risk-tabs a:hover, .model-options a[aria-current], .model-options a:hover { color: var(--green); background: #e7f0e9; border-color: var(--green); }
+.risk-tabs [aria-current] span, .risk-next { background: var(--green); color: white; }
+.risk-next { display: inline-block; padding: 10px 16px; text-decoration: none; border-radius: 8px; }
+.model-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; margin: 16px 0; }
+.model-options a { text-decoration: none; color: inherit; }
+.ff5-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 14px 0; }
+.ff5-ring, .ff5-ring b { display: grid; place-items: center; border-radius: 50%; }
+.ff5-ring { padding: 12px; background: conic-gradient(var(--green) var(--coverage), #e9ece5 0); }
+.ff5-ring b { width: 98px; height: 98px; background: var(--surface); font: bold 24px Georgia, serif; }
+@media (max-width: 1050px) {
+    .risk-tabs small { display: none; }
+    .risk-tabs a { flex-direction: column; text-align: center; padding: 8px 2px; overflow-wrap: anywhere; }
+}
 .equity-risk .panel { padding: 20px; }
 .equity-risk .filters { flex-wrap: wrap; }
 .equity-risk :is(small,.scope) { color: var(--muted); font-size: 14px; }
@@ -23,7 +38,6 @@ nav.equity-sections, .risk-matrix nav { background: #e9ece5; padding: 4px; borde
 .gradient { display: inline-block; width: 100px; height: 10px; background: linear-gradient(90deg,#d78b68,#f6f4ed,#4da287); }
 @media(max-width: 850px) {
     .risk-split { grid-template-columns: 1fr; }
-    .risk-tabs { gap: 12px; }
     nav.equity-sections a { padding: 7px; font-size: 13px; }
     .equity-risk .panel { padding: 13px; }
 }
@@ -31,7 +45,7 @@ nav.equity-sections, .risk-matrix nav { background: #e9ece5; padding: 4px; borde
 .site-header nav [aria-current] { font-weight: 650; border-bottom: 2px solid var(--green); }
 @media (max-width: 600px) {
     .equity-risk > .section-heading { align-items: flex-start; flex-direction: column; }
-    .equity-risk .risk-tabs { flex-wrap: wrap; gap: 2px 10px; }
+    .equity-risk .risk-tabs { gap: 3px; }
     .equity-risk .risk-tabs > * { font-size: 13px; }
     .equity-risk .metrics.risk { grid-template-columns: repeat(2, minmax(0,1fr)); }
     .equity-risk .metrics > div { border: none; padding: 0; }

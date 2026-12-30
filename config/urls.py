@@ -17,7 +17,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
-from portfolio import paper_views
+from portfolio import options_views, paper_views
 from portfolio.monitoring import monitoring
 from portfolio.equity_risk import equity_risk
 from portfolio.views import (
@@ -27,6 +27,10 @@ from portfolio.views import (
     equity,
     equity_live_data,
     equity_market_overview,
+    futures,
+    fx,
+    fx_history,
+    fx_live_data,
     news,
     news_company_data,
     plaid_exchange,
@@ -58,6 +62,13 @@ urlpatterns = [
     path("equity/live-data/", equity_live_data, name="equity_live_data"),
     path("research/", research, name="research"),
     path("news/", news, name="news"),
+    path("fx/", fx, name="fx"),
+    path("fx/live-data/", fx_live_data, name="fx_live_data"),
+    path("fx/history/", fx_history, name="fx_history"),
+    path("futures/", futures, name="futures"),
+    path("options/", options_views.options, name="options"),
+    path("options/chain/", options_views.option_chain, name="option_chain"),
+    path("options/watchlist/", options_views.option_watchlist, name="option_watchlist"),
     path("bonds/", bonds, name="bonds"),
     path("bonds/live-data/", bonds_live_data, name="bonds_live_data"),
     path("bonds/curve-model/", treasury_curve_model, name="treasury_curve_model"),

@@ -9,7 +9,8 @@ const equitySeries = (() => {
         if (!stream?.bars?.length || history?.last_date > stream.session ||
             (history?.currency && history.currency !== "USD")) return history;
         const sameDay = history?.last_date === stream.session;
-        const prior = sameDay ? history.previous_close : history?.latest;
+        const useStored = stream.previous_close > 0 && !(sameDay && history.previous_close > 0);
+        const prior = useStored ? stream.previous_close : sameDay ? history.previous_close : history?.latest;
         const warmup = [...(history?.warmup ?? [])];
         if (history && !sameDay) warmup.push(...history.points.map(point => point.price));
         const byTime = new Map();
@@ -27,15 +28,21 @@ const equitySeries = (() => {
             } : bar);
         }
         const bars = [...byTime.values()].sort((a, b) => a.time - b.time);
-        const latest = bars.at(-1).close;
+        // Historical timestamps mark five-minute opens. Use the finer feed inside each live bucket.
+        const ticks = stream.points ?? [];
+        const covered = new Set(ticks.map(([t]) => Math.floor(t / 300000) * 300000));
+        const points = bars.filter(bar => !covered.has(bar.time)).map(bar => ({time: bar.time, price: bar.close}));
+        for (const [time, price] of ticks) points.push({time, price});
+        points.sort((a, b) => a.time - b.time);
+        const latest = points.at(-1).price;
         const change = prior > 0 ? latest - prior : null;
         return {
             symbol: stream.symbol, range: "1D", currency: "USD", last_date: stream.session,
-            baseline_date: sameDay ? history.baseline_date : history?.last_date,
+            baseline_date: useStored ? stream.baseline_date : sameDay ? history.baseline_date : history?.last_date,
             latest, change, change_percent: change == null ? null : change / prior,
             first_label: clock.format(bars[0].time), last_label: clock.format(stream.as_of),
             warmup: warmup.slice(-199), bars,
-            points: bars.map(bar => ({time: bar.time, price: bar.close})),
+            points,
         };
     }
 

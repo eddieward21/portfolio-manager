@@ -1,0 +1,53 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FX</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    <link rel="stylesheet" href="{% static 'portfolio/fx.css' %}">
+    <script src="{% static 'portfolio/fx.js' %}" defer></script>
+</head>
+<body>
+    {% include "portfolio/navbar.html" with active="fx" %}
+    <main class="dashboard" id="fx" data-live="{% url 'fx_live_data' %}" data-history="{% url 'fx_history' %}">
+        <div class="section-heading">
+            <h1>FX</h1>
+            <label>Currency pair
+                <select id="pair">
+                    {% for code, name in pairs.items %}
+                        <option value="{{ code }}" data-name="{{ name }}">{{ code|slice:":3" }}/{{ code|slice:"3:" }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
+        <section class="panel">
+            <dl class="metrics" id="stats"></dl>
+            <p class="muted" id="feed" role="status">Waiting for IB Gateway…</p>
+        </section>
+        <div class="fx-grid">
+            <section class="panel">
+                <div class="section-heading">
+                    <div><h2 id="title"></h2><p class="muted" id="subtitle"></p></div>
+                    <div class="button-group" id="ranges" role="group" aria-label="Chart range"></div>
+                </div>
+                <svg id="chart" viewBox="0 0 750 310" role="img" aria-labelledby="title subtitle"></svg>
+                <div class="section-heading"><strong id="change"></strong><small id="range"></small></div>
+                <p class="muted" id="history-status"></p>
+            </section>
+            <section class="panel">
+                <h2>Major pairs</h2>
+                <p class="muted">Select a pair to update the chart.</p>
+                <div class="table-scroll">
+                    <table>
+                        <thead><tr><th>Pair</th><th>Spot</th><th>Day</th><th>1M</th></tr></thead>
+                        <tbody id="list"></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+        <small class="muted">Spot is the bid/ask midpoint. Day change uses the IBKR previous close. Charts use daily midpoints.</small>
+    </main>
+</body>
+</html>

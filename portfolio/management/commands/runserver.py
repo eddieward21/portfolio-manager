@@ -4,7 +4,8 @@ import sys
 from django.conf import settings
 from django.contrib.staticfiles.management.commands.runserver import Command as StaticServer
 
-WORKERS = ("stream_ibkr_equities", "stream_ibkr_bonds", "stream_portfolio", "rebuild_history", "stream_paper_portfolio")
+WORKERS = ("stream_ibkr_equities", "stream_ibkr_bonds", "stream_portfolio", "rebuild_history", "stream_paper_portfolio",
+           "stream_ibkr_options", "stream_ibkr_fx")
 
 
 class Command(StaticServer):

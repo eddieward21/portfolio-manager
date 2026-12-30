@@ -1,0 +1,19 @@
+{% load static %}
+<header class="site-header">
+    <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
+    <nav aria-label="Pages">
+        <a href="{% url 'dashboard' %}"{% if active == 'dashboard' %} aria-current="page"{% endif %}>Overview</a>
+        <a href="{% url 'equity' %}"{% if active == 'equity' %} aria-current="page"{% endif %}>Equity</a>
+        <a href="{% url 'bonds' %}"{% if active == 'bonds' %} aria-current="page"{% endif %}>Fixed Income</a>
+        <a href="{% url 'fx' %}"{% if active == 'fx' %} aria-current="page"{% endif %}>FX</a>
+        <details class="derivatives-menu">
+            <summary>Derivatives</summary>
+            <div>
+                <a href="{% url 'options' %}"{% if active == 'options' %} aria-current="page"{% endif %}>Options</a>
+                <a href="{% url 'futures' %}"{% if active == 'futures' %} aria-current="page"{% endif %}>Futures</a>
+            </div>
+        </details>
+    </nav>
+    {% include "portfolio/account_menu.html" %}
+</header>
+<script src="{% static 'portfolio/navbar.js' %}" defer></script>
