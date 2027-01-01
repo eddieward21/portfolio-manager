@@ -1,0 +1,41 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Futures</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    <link rel="stylesheet" href="{% static 'portfolio/futures.css' %}">
+    <script src="{% static 'portfolio/futures.js' %}" defer></script>
+</head>
+<body>
+    {% include "portfolio/navbar.html" with active="futures" %}
+    <main class="dashboard">
+        <div class="section-heading">
+            <h1>Futures</h1>
+            <div class="button-group" id="tabs" role="group" aria-label="Asset class"></div>
+        </div>
+        <section class="panel section-heading filters">
+            <label>Market <select id="market"></select></label>
+            <label>Contract month <select id="month"></select></label>
+            <small class="paper-mode">Sample data · December 2026</small>
+        </section>
+        <dl class="panel metrics" id="stats" aria-live="polite"></dl>
+        <div class="futures-grid">
+            <section class="panel">
+                <div class="section-heading"><h2>Futures curve</h2><span id="slope"></span></div>
+                <p class="muted" id="caption"></p>
+                <svg viewBox="0 0 620 260" role="img" aria-labelledby="caption" id="chart"></svg>
+            </section>
+            <section class="panel table-scroll">
+                <h2>Contract chain</h2>
+                <p class="muted">Select a contract to view its details.</p>
+                <table><thead><tr><th>Contract</th><th>Last</th><th>Day</th><th>Volume</th></tr></thead>
+                    <tbody id="chain"></tbody></table>
+            </section>
+        </div>
+        <small class="muted">Illustrative prices and volumes · Contract value is the notional exposure of one contract.</small>
+    </main>
+</body>
+</html>

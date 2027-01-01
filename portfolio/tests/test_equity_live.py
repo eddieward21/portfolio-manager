@@ -118,3 +118,63 @@ class EquityFeedTests(TransactionTestCase):
         recovered = self.client.get(url, {"symbol": "JPM"}).json()
         self.assertTrue(recovered["cached"])
         self.assertEqual(recovered["points"][0]["price"], 104)
+
+    @patch("portfolio.views.timezone.now", return_value=NOW)
+    def test_cursor_returns_only_new_points_across_hour_boundary(self, clock):
+        self.client.force_login(self.owner)
+        first = NOW - timedelta(seconds=10)
+        snapshot = feeds.aggregate(None, trade(first), first)
+        feeds.append_point(self.market, "JPM", snapshot)
+        cursor = snapshot["as_of"]
+        feeds.append_point(self.market, "JPM", feeds.aggregate(snapshot, trade(price=103), NOW))
+        self.assertEqual(len(self.client.get(self.url, {"symbol": "JPM"}).json()["points"]), 2)
+        query = {"symbol": "JPM", "since": cursor}
+        result = self.client.get(self.url, query).json()
+        self.assertEqual(result["points"], [[result["as_of"], 103]])
+        query["since"] = result["as_of"]
+        self.assertEqual(self.client.get(self.url, query).json()["points"], [])
+        query["since"] = "bad"
+        self.assertEqual(self.client.get(self.url, query).status_code, 400)
+
+    @patch("portfolio.integrations.yahoo_finance.fetch_risk_prices")
+    @patch("portfolio.views.timezone.now", return_value=NOW)
+    def test_after_close_retry_cleanup_and_daily_return(self, clock, fetch):
+        from portfolio import research_closes
+        from portfolio.models import ResearchClose
+
+        self.client.force_login(self.owner)
+        snapshot = feeds.aggregate(None, trade(), NOW)
+        feeds.append_point(self.market, "JPM", snapshot)
+        self.client.get(self.url, {"symbol": "JPM"})
+        day = NOW.date()
+        clock.return_value = NOW.replace(hour=16, minute=1)
+        research_closes.reconcile(clock.return_value)
+        fetch.assert_not_called()
+        clock.return_value += timedelta(minutes=20)
+        fetch.return_value = {day - timedelta(days=1): (100, 99)}
+        research_closes.reconcile(clock.return_value)
+        self.assertTrue(ResearchClose.objects.filter(close=None).exists())
+        self.assertIsNotNone(self.market.get(feeds.stream_key("JPM")))
+        fetch.return_value[day] = (105, 104)
+        research_closes.reconcile(clock.return_value)
+        research_closes.reconcile(clock.return_value)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertIsNone(self.market.get(feeds.stream_key("JPM")))
+        self.assertEqual(feeds.read_points(self.market, "JPM", snapshot, 0), [])
+        result = self.client.get(reverse("research_price_history"), {"symbol": "JPM"}).json()
+        self.assertTrue(result["finalized"])
+        self.assertEqual(len(result["points"]), 1)
+        self.assertEqual(result["latest"], 105)
+        self.assertAlmostEqual(result["change_percent"], .05)
+        monday = NOW + timedelta(days=3)
+        clock.return_value = monday
+        feeds.append_point(self.market, "JPM", feeds.aggregate(None, trade(monday, 107), monday))
+        live = self.client.get(self.url, {"symbol": "JPM"}).json()
+        self.assertEqual(live["previous_close"], 105)
+        self.assertEqual(live["baseline_date"], day.isoformat())
+        self.assertEqual(len(live["points"]), 1)
+
+    def test_holidays_and_half_days(self):
+        self.assertFalse(feeds.regular_hours(NOW.replace(day=25)))
+        self.assertTrue(feeds.regular_hours(NOW.replace(day=24, hour=12)))
+        self.assertFalse(feeds.regular_hours(NOW.replace(day=24, hour=13)))

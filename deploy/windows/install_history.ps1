@@ -7,6 +7,8 @@ $workers = @{
     PortfolioManagerPortfolio = 'stream_portfolio'
     PortfolioManagerHistory = 'rebuild_history'
     PortfolioManagerPaper = 'stream_paper_portfolio'
+    PortfolioManagerOptions = 'stream_ibkr_options'
+    PortfolioManagerFX = 'stream_ibkr_fx'
 }
 $web = Get-ScheduledTask -TaskPath '\' -TaskName 'PortfolioManagerDjango'
 if ($web.Principal.LogonType -notin @('ServiceAccount', 'S4U', 'Interactive')) {

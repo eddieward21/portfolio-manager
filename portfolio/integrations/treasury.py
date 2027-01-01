@@ -22,6 +22,31 @@ MATURITIES = (
 )
 
 
+RATE_FIELDS = ("short_rate", "curve_level", "curve_slope", "curve_curvature")
+
+
+def rate_changes(dates):
+    """Return decimal yield changes only across matching daily factor intervals."""
+    dates = sorted(dates)
+    curves = {}
+    for year in range(dates[0].year, dates[-1].year + 1):
+        response = requests.get(FEED_URL, params={
+            "data": "daily_treasury_yield_curve", "field_tdr_date_value": year,
+        }, timeout=15)
+        response.raise_for_status()
+        for row in ElementTree.fromstring(response.content).findall(".//{*}properties"):
+            fields = {tag.tag.split("}")[-1]: tag.text for tag in row}
+            yields = [fields.get("BC_" + k) for k in ("3MONTH", "2YEAR", "5YEAR", "10YEAR")]
+            if not all(yields):
+                continue
+            short, y2, y5, y10 = (float(v) / 100 for v in yields)
+            point = (short, (y2 + y5 + y10) / 3, y10 - y2, 2 * y5 - y2 - y10)
+            if all(map(isfinite, point)):
+                curves[date.fromisoformat(fields["NEW_DATE"][:10])] = point
+    return {b: tuple(y - x for x, y in zip(curves[a], curves[b]))
+            for a, b in zip(dates, dates[1:]) if a in curves and b in curves}
+
+
 def _monthly_curve(month, today):
     response = requests.get(FEED_URL, params={
         "data": "daily_treasury_yield_curve",

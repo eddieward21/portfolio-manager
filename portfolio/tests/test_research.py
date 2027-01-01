@@ -74,6 +74,33 @@ class ResearchCalculationTests(SimpleTestCase):
 
 
 class ResearchPageTests(TestCase):
+    @patch("portfolio.management.commands.backfill_research_metadata.fetch_stock_research")
+    def test_backfill_missing_sectors_once(self, fetch):
+        from django.core.management import call_command
+        fetch.return_value = {"sector": "Technology"}
+        for name in ("first", "second"):
+            owner = get_user_model().objects.create_user(username=name)
+            ResearchCompany.objects.create(owner=owner, ticker="ZZOLD")
+        call_command("backfill_research_metadata")
+        call_command("backfill_research_metadata")
+        fetch.assert_called_once_with("ZZOLD")
+        self.assertEqual(ResearchCompany.objects.filter(sector="Technology").count(), 2)
+
+    def test_backtest_tab(self):
+        owner = get_user_model().objects.create_user(username="backtest")
+        self.client.force_login(owner)
+        url = reverse("equity") + "?view=backtest"
+        other = get_user_model().objects.create_user(username="other")
+        ResearchCompany.objects.create(owner=other, ticker="MSFT")
+        self.assertContains(self.client.get(url), "Add stocks in Research")
+        ResearchCompany.objects.create(owner=owner, ticker="ZZTEST")
+        response = self.client.get(url)
+        self.assertContains(response, f'href="{url}" aria-current="page">Backtest</a>')
+        self.assertTemplateUsed(response, "portfolio/equity_backtest.html")
+        self.assertEqual([stock["s"] for stock in response.context["stocks"]], ["ZZTEST"])
+        self.assertContains(response, "equity_backtest.js")
+        self.assertNotContains(response, "research_chart.js")
+
     @patch("portfolio.views.treasury.latest_yield_curve", return_value=None)
     def test_equity_sections_and_bookmarks(self, _curve):
         self.client.force_login(get_user_model().objects.create_user(username="equity-reader"))
@@ -145,7 +172,7 @@ class ResearchPageTests(TestCase):
         owner = get_user_model().objects.create_user(username="research-owner")
         other = get_user_model().objects.create_user(username="research-other")
         self.client.force_login(owner)
-        fetch.side_effect = lambda symbol: {"price": 100} if symbol != "ZZINVALID" else {}
+        fetch.side_effect = lambda symbol: {"price": 100, "sector": "Energy"} if symbol != "ZZINVALID" else {}
         for ticker in ("ZZFIRST", "ZZSECOND", "ZZINVALID"):
             key = f"portfolio:research:yahoo:v3:{ticker}"
             cache.delete(key)
@@ -154,7 +181,7 @@ class ResearchPageTests(TestCase):
         for ticker in ("zzfirst", "ZZFIRST", "ZZSECOND"):
             self.assertRedirects(self.client.post(url, {"symbol": ticker}), url,
                                  fetch_redirect_response=False)
-        self.assertEqual(ResearchCompany.objects.filter(owner=owner).count(), 2)
+        self.assertEqual(ResearchCompany.objects.filter(owner=owner, sector="Energy").count(), 2)
         self.assertContains(self.client.post(url, {"symbol": "ZZINVALID"}), "Yahoo Finance returned no data")
         response = self.client.get(url)
         self.assertContains(response, 'data-chart-symbol="ZZFIRST"')
@@ -241,6 +268,12 @@ class ResearchPageTests(TestCase):
             self.assertEqual(response.json()["cells"][0], "125.00 USD")
             self.assertEqual(response.json()["sector"], "Technology")
         self.assertEqual(fetch.call_count, 2)
+        cache.delete(cache_key)
+        stocks = self.client.get(reverse("equity"), {"view": "backtest"}).context["stocks"]
+        self.assertEqual(stocks[0]["sector"], "Technology")
+        self.assertEqual(fetch.call_count, 2)
+        fetch.side_effect = [{"price": 125, "sector": "Unclassified"}]
+        self.assertEqual(self.client.get(url, {"symbol": "ZZROW"}).json()["sector"], "Technology")
 
 
     @patch("portfolio.views.yahoo_finance.search_companies")

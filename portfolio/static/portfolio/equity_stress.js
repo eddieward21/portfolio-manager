@@ -14,11 +14,19 @@
 
     function update() {
         const shocks = inputs.map(input => {
-            const percent = input.valueAsNumber.toFixed(1) + "%";
+            const bps = input.hasAttribute("data-bps");
+            const sigma = input.hasAttribute("data-sigma");
+            const percent = sigma ? input.valueAsNumber.toFixed(1) + "σ" : bps ? input.value + " bp" : input.valueAsNumber.toFixed(1) + "%";
             input.previousElementSibling.textContent = percent;
             input.setAttribute("aria-valuetext", percent);
-            return input.valueAsNumber / 100;
+            return sigma ? input.valueAsNumber : input.valueAsNumber / (bps ? 10000 : 100);
         });
+        if (!shocks.some(Boolean)) {
+            root.querySelector("#shock-total").textContent = "Move a slider to test a shock";
+            root.querySelector("#shock-value").textContent = "—";
+            rows.forEach(row => { row.cells[1].textContent = row.cells[2].textContent = "—"; });
+            return;
+        }
         let total = 0;
         positions.forEach(({value, beta}, index) => {
             const move = beta.reduce((sum, b, k) => sum + b * shocks[k], 0);

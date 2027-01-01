@@ -40,8 +40,9 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
+from portfolio import research_closes
 from portfolio.integrations.bond_snapshots import gateway_status, read_snapshot
-from portfolio.integrations import ibkr_equities, ibkr_market_overview, plaid, treasury, treasury_models, yahoo_finance
+from portfolio.integrations import ibkr_equities, ibkr_fx, ibkr_market_overview, plaid, treasury, treasury_models, yahoo_finance
 from portfolio.models import BrokerageAccount, BrokerConnection, HistoryJob
 from portfolio.paper_trading import stale_symbols, summary as paper_summary
 from portfolio.portfolio_scope import is_paper, provider
@@ -417,7 +418,18 @@ def equity(request):
     form = ResearchForm(params if adding or "symbol" in params else None)
 
     companies = ResearchCompany.objects.filter(owner=request.user).order_by("pk")
-    saved_symbols = list(companies.values_list("ticker", flat=True))
+    if not adding and params.get("view") == "backtest":
+        stocks = [{"s": c.ticker, "name": c.company_name or c.ticker,
+                   "sector": c.sector or "Unclassified"} for c in companies]
+        from .backtest_sources import portfolio_sources
+        from .market_calendar import NEW_YORK
+        first = timezone.localdate(timezone=NEW_YORK).replace(day=1)
+        return render(request, "portfolio/equity.html", {
+            "last_month": (first - timedelta(days=1)).strftime("%Y-%m"),
+            "backtest_page": True, "stocks": stocks, "sources": portfolio_sources(request.user),
+        })
+    saved = {c.ticker: c for c in companies}
+    saved_symbols = list(saved)
     symbols = saved_symbols.copy()
     symbols_on_file = set(symbols)
     loaded = {}
@@ -431,7 +443,9 @@ def equity(request):
         if loaded[symbol] is None:
             form.add_error("symbol", "Yahoo Finance returned no data for this ticker.")
         elif adding:
-            ResearchCompany.objects.get_or_create(owner=request.user, ticker=symbol)
+            ResearchCompany.objects.get_or_create(
+                owner=request.user, ticker=symbol, defaults=ResearchCompany.metadata(loaded[symbol]),
+            )
             return redirect("equity")
         elif symbol not in symbols_on_file:
             symbols.append(symbol)
@@ -439,6 +453,8 @@ def equity(request):
     rows = []
     for symbol in symbols:
         data = loaded[symbol] if symbol in loaded else cache.get(_research_cache_key(symbol))
+        if data and symbol in saved and data.get("sector") in (None, "", "Unclassified"):
+            data = {**data, "sector": saved[symbol].sector or "Unclassified"}
         rows.append({
             "symbol": symbol,
             "saved": symbol in symbols_on_file,
@@ -487,6 +503,35 @@ def _overnight_sofr():
         result = {}
     cache.set(key, result, timeout=3600 if result else 60)
     return result
+
+
+@login_required
+@require_GET
+def fx(request):
+    return render(request, "portfolio/fx.html", {"pairs": ibkr_fx.PAIRS})
+
+
+@login_required
+@never_cache
+@require_GET
+def fx_live_data(request):
+    cache = caches["market_data"]
+    now = timezone.now()
+    return JsonResponse({"quotes": ibkr_fx.snapshot(cache, now),
+                         "gateway": gateway_status(cache, now)["state"]})
+
+
+@login_required
+@never_cache
+@require_GET
+def fx_history(request):
+    return JsonResponse(ibkr_fx.histories(caches["market_data"]))
+
+
+@login_required
+@require_GET
+def futures(request):
+    return render(request, "portfolio/futures.html")
 
 
 @login_required
@@ -569,16 +614,20 @@ def research_company_data(request):
         return JsonResponse({"error": "Invalid ticker."}, status=400)
 
     symbol = form.cleaned_data["symbol"].upper()
-    if not ResearchCompany.objects.filter(owner=request.user, ticker=symbol).exists():
+    company = ResearchCompany.objects.filter(owner=request.user, ticker=symbol).first()
+    if not company:
         return JsonResponse({"error": "Company not found."}, status=404)
 
     data = _research_data(symbol)
     if data is None:
         return JsonResponse({"error": "Research data unavailable."}, status=503)
 
+    changed = {k: v for k, v in ResearchCompany.metadata(data).items() if getattr(company, k) != v}
+    if changed:
+        ResearchCompany.objects.filter(pk=company.pk).update(**changed)
     return JsonResponse({
-        "company_name": data.get("company_name"),
-        "sector": data.get("sector") or "Unclassified",
+        "company_name": changed.get("company_name", company.company_name),
+        "sector": changed.get("sector", company.sector) or "Unclassified",
         "cells": [
             _research_cell(data, metric, unit)
             for metric, _, unit in RESEARCH_COLUMNS
@@ -624,14 +673,22 @@ def equity_live_data(request):
     if not ResearchCompany.objects.filter(owner=request.user, ticker=symbol).exists():
         return JsonResponse({"error": "Company not found."}, status=404)
 
+    try:
+        since = max(0, int(request.GET.get("since", 0)))
+    except ValueError:
+        return JsonResponse({"error": "Invalid price cursor."}, status=400)
     market = caches["market_data"]
     now = timezone.now()
+    day = now.astimezone(ibkr_equities.NEW_YORK).date()
     if ibkr_equities.regular_hours(now):
+        research_closes.track(symbol, day, market)
         market.set(ibkr_equities.demand_key(symbol), True, timeout=ibkr_equities.LEASE_SECONDS)
     snapshot = market.get(ibkr_equities.stream_key(symbol))
     if ibkr_equities.fresh(snapshot, now):
         remaining = snapshot["as_of"] + ibkr_equities.FRESH_SECONDS * 1000 - int(now.timestamp() * 1000)
-        return JsonResponse({"symbol": symbol, "status": "live", "remaining_ms": remaining, **snapshot})
+        points = ibkr_equities.read_points(market, symbol, snapshot, since)
+        return JsonResponse({"symbol": symbol, "status": "live", "remaining_ms": remaining,
+                             "points": points, **research_closes.previous_close(symbol, day, market), **snapshot})
     return JsonResponse({"symbol": symbol, "status": "historical"})
 
 
@@ -645,7 +702,22 @@ def research_price_history(request):
 
     symbol = form.cleaned_data["symbol"].upper()
     key = f"portfolio:research:price-chart:{symbol}:{chart_range}"
-    archive = f"portfolio:equity:history:v1:{symbol}"
+    now = timezone.now()
+    day = research_closes.session(now)
+    archive = research_closes.archive_key(symbol, day)
+    if ResearchCompany.objects.filter(owner=request.user, ticker=symbol).exists():
+        close = ibkr_equities.session_close(day)
+        key += f":{day}:{now >= close}"
+        if chart_range == "1D" and now >= close:
+            research_closes.track(symbol, day, caches["market_data"])
+            result = research_closes.daily_chart(symbol, chart_range, day)
+            if result:
+                return JsonResponse(result)
+        elif chart_range != "1D" and cache.get(key) is None:
+            end = day if now >= close + timedelta(minutes=15) else research_closes.session(close - timedelta(days=1))
+            result = research_closes.daily_chart(symbol, chart_range, end)
+            if result:
+                cache.set(key, result, timeout=900)
     data = cache.get(key)
     if data is None:
         data = yahoo_finance.fetch_price_chart(symbol, chart_range)
@@ -656,7 +728,7 @@ def research_price_history(request):
         if data is None:
             return JsonResponse({"error": "Price history is unavailable for this range."}, status=503)
         if chart_range == "1D" and data.get("points"):
-            caches["market_data"].set(archive, data, timeout=7 * 86400)
+            caches["market_data"].set(archive, data, timeout=86400)
         cache.set(key, data, timeout=120 if chart_range == "1D" else 900)
     return JsonResponse(data)
 

@@ -71,3 +71,29 @@ Keep the worker running to capture daily valuations. Overnight positions retain
 their last marks until Yahoo Finance supplies the day's corporate action data
 and a fresh IBKR price arrives. The simulator credits dividends on the ex-date.
 The existing risk data sync supplies historical prices for eligible holdings.
+
+## FX research
+
+Open /fx/ while signed in. The read-only stream_ibkr_fx worker uses seven
+IDEALPRO subscriptions and fetches one year of daily midpoint bars per pair.
+It shares the Options Gateway host and port settings. IBKR_FX_CLIENT_ID
+defaults to 76 and must be unique. Local runserver starts the worker unless
+--no-workers is used. On Windows, run deploy/windows/install_history.ps1 once
+as administrator from the active release to register PortfolioManagerFX.
+Check Monitoring for quote coverage and history refreshes.
+
+## Options research
+
+Open /options/ while signed in. Use standard SMART stock and ETF chains with a
+100-share multiplier. The page polls every five seconds. Requests expire after
+20 seconds without renewal. Watchlists are per user and do not keep quotes active.
+The charts show one long contract at mid before fees. Expected move uses ATM
+call IV and calendar days. Check feed labels before interpreting cached values.
+
+Run migrations before opening the page. Local runserver starts stream_ibkr_options
+unless --no-workers is set. On Windows, run deploy/windows/install_history.ps1
+once as administrator from the active release to add PortfolioManagerOptions.
+The worker uses the shared IBKR_HOST and IBKR_PORT with a read-only session.
+IBKR_OPTIONS_CLIENT_ID defaults to 75. IBKR_OPTIONS_LINES caps this worker at
+48 simultaneous lines by default, including underlyings. Allow room for other
+Gateway clients when setting it. Monitoring shows usage and fresh quote coverage.

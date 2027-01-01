@@ -1,0 +1,83 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Options</title>
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    <link rel="stylesheet" href="{% static 'portfolio/options.css' %}">
+    <script src="{% static 'portfolio/options.js' %}" defer></script>
+</head>
+<body>
+    {% include "portfolio/navbar.html" with active="options" %}
+    <main class="dashboard" id="options" data-chain="{% url 'option_chain' %}" data-watch="{% url 'option_watchlist' %}">
+        <div class="section-heading">
+            <h1>Options</h1>
+            <div class="switch" id="assets" role="group" aria-label="Asset class">
+                {% for asset in assets %}<button type="button">{{ asset }}</button>{% endfor %}
+            </div>
+        </div>
+        {{ assets|json_script:"universe" }}
+        <form class="filters panel" id="lookup">
+            <div class="search-box">
+                <label for="symbol">Ticker or OCC symbol</label>
+                <input id="symbol" type="search" maxlength="24" autocomplete="off" value="SPY"
+                       placeholder="Search ticker or OCC symbol" aria-controls="matches" aria-expanded="false"
+                       role="combobox" aria-autocomplete="list" required>
+                <div id="matches" role="listbox" aria-label="Matching symbols" hidden></div>
+            </div>
+            <label>Expiration <input type="date" id="expiry" min="{{ today|date:'Y-m-d' }}"></label>
+        </form>
+        <section class="panel">
+            <div id="summary" class="tiles"></div>
+            <p class="muted" role="status" id="feed">Requesting IBKR data…</p>
+        </section>
+        <div class="option-charts">
+            <section class="panel">
+                <div class="section-heading">
+                    <h2 id="title">Contract</h2>
+                    <div class="switch" id="side"><button>Call</button><button>Put</button></div>
+                </div>
+                <p class="muted" id="contract"></p>
+                <div class="tiles" id="details"></div>
+                <button id="watch" disabled>Add to watchlist</button>
+            </section>
+            <section class="panel">
+                <div class="section-heading">
+                    <h2 id="chart-title">Expiration P&amp;L</h2>
+                    <div class="switch" id="views"><button>Payoff</button><button>IV skew</button><button>Term structure</button></div>
+                </div>
+                <div id="plot"></div><p class="muted" id="caption"></p>
+            </section>
+        </div>
+        <section class="panel">
+            <div class="section-heading">
+                <div><h2>Option chain</h2><p class="muted">Select a contract in the Mid column. Prices in USD per share.</p></div>
+                <div class="filters">
+                    <div class="switch" id="columns"><button>Quotes</button><button>Greeks</button></div>
+                    <label>Strikes <select id="depth"><option>9</option><option selected>13</option><option>21</option></select></label>
+                </div>
+            </div>
+            <div class="table-scroll" tabindex="0"><table aria-label="Calls and puts by strike" id="chain"></table></div>
+            <p class="muted">Shaded cells are in the money · OI = open interest · 100 shares per standard contract</p>
+        </section>
+        <section class="panel">
+            <h2>Contract watchlist</h2>
+            <p role="status" id="notice" class="muted"></p>
+            <div id="saved">
+                {% csrf_token %}
+                {% for item in watchlist %}
+                <div class="button-group" data-conid="{{ item.conid }}" data-symbol="{{ item.underlying }}"
+                     data-expiry="{{ item.expiration|date:'Ymd' }}" data-strike="{{ item.strike|stringformat:'f' }}" data-right="{{ item.right }}">
+                    <button {% if item.expiration < today %}disabled{% endif %}>
+                        {{ item.underlying }} {{ item.expiration|date:"M j, Y" }} · &#36;{{ item.strike|floatformat:"-6" }} {{ item.get_right_display }}
+                    </button>
+                    <button aria-label="Remove {{ item.underlying }} contract">×</button>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+    </main>
+</body>
+</html>

@@ -17,7 +17,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
-from .integrations import bond_snapshots, ibkr_equities, ibkr_market_overview
+from .integrations import bond_snapshots, ibkr_equities, ibkr_fx, ibkr_market_overview, ibkr_options
 from .management.commands.stream_ibkr_equities import requested_symbols
 from .management.commands.sync_risk_data import LAST_SYNC, held_securities, latest_holdings
 from .market_calendar import NEW_YORK, market_close
@@ -26,7 +26,7 @@ from .paper_trading import demand_key, live_quote, session_open
 from .portfolio_scope import paper_accounts
 
 WORKERS = {"portfolio": ("Portfolio", 120), "equities": ("Equity", 90), "bonds": ("Bonds", 90),
-           "paper": ("Paper trading", 60), "history": ("History reconstruction", 120)}
+           "fx": ("FX", 90), "options": ("Options", 90), "paper": ("Paper trading", 60), "history": ("History reconstruction", 120)}
 JOBS = {"SPX": "SPX sampling", "Plaid": "Plaid sync", "sync_sp500": "S&P 500 history",
         "sync_sp500_close": "S&P 500 closing price",
         "sync_sofr": "SOFR sync", "risk": "Risk sync"}
@@ -108,6 +108,26 @@ def feeds(cache, now, add):
     quotes = [q for symbol in wanted if (q := live_quote(symbol, now))]
     coverage("Paper quotes", len(quotes), len(wanted), max((q["received"] for q in quotes), default=None),
              "15s · two-sided", True)
+    fx = ibkr_fx.snapshot(cache, now)
+    fresh = sum(q["status"] == "live" for q in fx.values())
+    latest = max((q["at"] for q in fx.values() if q["at"]), default=None)
+    histories = ibkr_fx.histories(cache)
+    recent = sum(0 <= now.timestamp() - h["updated"] < 7200 for h in histories.values())
+    complete = fresh == recent == len(fx)
+    add(section, "FX quotes and history", "Live" if complete else "Partial" if latest else "Unavailable",
+        stamp(latest), f"{fresh}/{len(fx)} live · {recent}/{len(fx)} histories refreshed within 2h",
+        "ok" if complete else "warning")
+    stats = cache.get(ibkr_options.HEALTH)
+    if stats and stats["active"]:
+        coverage("Option underlyings", stats["fresh_stocks"], stats["stocks"], stats["stock_at"], "15s")
+        coverage("Option quotes", stats["prices"], stats["total"], stats["latest"], "15s")
+        coverage("Option Greeks", stats["models"], stats["total"], stats["model_at"], "15s")
+        add(section, "Options subscriptions", "At capacity" if stats["limited"] else "Active", "—",
+            f"{stats['active']}/{stats['limit']} lines including underlyings", "warning" if stats["limited"] else "ok")
+    else:
+        waiting = ibkr_options.requests(cache)
+        add(section, "Options subscriptions", "Waiting" if waiting else "Idle", "—", "On demand",
+            "warning" if waiting else "idle")
     spx = ibkr_market_overview.snapshot(cache)["indices"]["SPX"]
     at = datetime.fromisoformat(spx["as_of"]).timestamp() if spx.get("as_of") else spx.get("received")
     live = spx["status"] == "live" and at and 0 <= now.timestamp() - at <= 90

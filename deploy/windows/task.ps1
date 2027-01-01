@@ -7,6 +7,8 @@ $workers = @{
     PortfolioManagerPortfolio = 'stream_portfolio'
     PortfolioManagerHistory = 'rebuild_history'
     PortfolioManagerPaper = 'stream_paper_portfolio'
+    PortfolioManagerOptions = 'stream_ibkr_options'
+    PortfolioManagerFX = 'stream_ibkr_fx'
 }
 $exe = Join-Path $AppDir '.venv\Scripts\python.exe'
 $tasks = @(Get-ScheduledTask -TaskPath '\' | Where-Object { $workers.ContainsKey($_.TaskName) })

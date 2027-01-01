@@ -45,8 +45,34 @@ a { color: var(--green); }
     background: var(--surface);
 }
 
-.site-header nav { display: flex; flex-wrap: wrap; gap: 20px; }
+.site-header nav { position: relative; display: flex; flex-wrap: wrap; gap: 20px; }
 .site-header a { text-decoration: none; }
+.site-header nav [aria-current], .derivatives-menu:has([aria-current]) summary {
+    font-weight: 650;
+    border-bottom: 2px solid var(--green);
+}
+.derivatives-menu summary { color: var(--green); list-style: none; cursor: pointer; }
+.derivatives-menu summary::-webkit-details-marker { display: none; }
+.derivatives-menu summary::after { content: " ▾"; }
+.derivatives-menu[open] summary::after { content: " ▴"; }
+.derivatives-menu > div {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 20;
+    min-width: 160px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 6px 20px #00000010;
+}
+.derivatives-menu a { display: block; padding: 9px 14px; border-radius: 6px; }
+.derivatives-menu a:hover, .derivatives-menu a[aria-current] { background: #e7efe9; }
+@media (max-width: 540px) {
+    .site-header nav { gap: 10px; font-size: 14px; }
+    .derivatives-menu > div { left: 0; }
+}
 .brand { font-size: 1.6rem; font-weight: 700; }
 
 .profile-icon {
