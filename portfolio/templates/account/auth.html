@@ -1,23 +1,23 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Portfolio · {% block page_title %}{{ heading }}{% endblock %}</title>
+<title>QuantForge · {% block page_title %}{{ heading }}{% endblock %}</title>
+{% include "account/theme.html" %}
 <style>
-*{box-sizing:border-box}body{margin:0;color:#162e26;background:#faf9f4;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;grid-template-columns:45% 55%;min-height:100svh}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;grid-template-columns:45% 55%;min-height:100svh}
 h1,h2,p{margin:0}button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:0}button:focus-visible,input:focus-visible{outline:3px solid #43ac93;outline-offset:3px}
-.flex,.brand,.tools,.stream,.tabbar,.label{display:flex;align-items:center;gap:10px}.flex,.label{justify-content:space-between}
+.flex,.tools,.stream,.tabbar,.label{display:flex;align-items:center;gap:10px}.flex,.label{justify-content:space-between}
 main{display:flex;flex-direction:column;padding:clamp(26px,4vw,65px) 9%;gap:42px}
-.brand{font:bold 29px Georgia,serif;letter-spacing:-1px}.brand svg{width:35px;height:35px}
 .signup{width:min(100%,405px);margin:auto;padding-bottom:5vh}h1,h2{font:normal clamp(34px,3.25vw,53px)/1.1 Georgia,serif;letter-spacing:-.045em}
-.sub{color:#64736c;margin:13px 0 30px;line-height:1.55}
+.sub{color:var(--muted);margin:13px 0 30px;line-height:1.55}
 .action,input{width:100%;height:51px;border-radius:9px}.action{display:flex;align-items:center;justify-content:center;gap:12px;font-weight:600}
-.google,input{border:1px solid #cdd5cd;background:#fffefa}.google:hover{background:#f2f2ea}.divider{display:flex;align-items:center;gap:14px;color:#758078;margin:24px 0;font-size:13px}
-.divider:before,.divider:after{content:"";height:1px;flex:1;background:#dce0d9}
+.google,input{border:1px solid var(--line);background:var(--surface)}.google:hover{background:var(--soft)}.divider{display:flex;align-items:center;gap:14px;color:var(--muted);margin:24px 0;font-size:13px}
+.divider:before,.divider:after{content:"";height:1px;flex:1;background:var(--line)}
 label{display:block;font-weight:600;font-size:14px;margin:18px 0 8px}input{padding:0 15px}input::placeholder{color:#85918b}.field{position:relative}
-#password{padding-right:52px}#eye{position:absolute;right:0;top:0;width:49px;height:100%;color:#60736a;display:grid;place-items:center}
+#password{padding-right:52px}#eye{position:absolute;right:0;top:0;width:49px;height:100%;color:var(--muted);display:grid;place-items:center}
 .primary{background:#12563f;color:white;margin-top:25px;box-shadow:0 3px 7px #173b2714}.primary:hover{background:#0d4532}
-.switch{text-align:center;color:#617068;margin-top:24px;font-size:14px}.link{font-weight:600;color:#12563f;text-decoration:underline;text-underline-offset:4px;margin-left:4px}
-.options{margin-top:16px;font-size:14px;flex-wrap:wrap}.options label{margin:0;font-weight:400;display:flex;align-items:center;gap:6px}.options input{width:16px;height:16px;accent-color:#12563f;margin:0}
-.errorlist{color:#9c3328;font-size:14px;margin:8px 0;padding:0;list-style:none}
+.switch{text-align:center;color:var(--muted);margin-top:24px;font-size:14px}.link{font-weight:600;color:var(--green);text-decoration:underline;text-underline-offset:4px;margin-left:4px}
+.options{margin-top:16px;font-size:14px;flex-wrap:wrap}.options label{margin:0;font-weight:400;display:flex;align-items:center;gap:6px}.options input{width:16px;height:16px;accent-color:var(--green);margin:0}
+.errorlist{color:var(--loss);font-size:14px;margin:8px 0;padding:0;list-style:none}
 aside{position:relative;isolation:isolate;display:grid;place-items:center;padding:clamp(32px,5vw,88px);color:#f5fbf4;background:radial-gradient(ellipse at 78% 10%,#194d40,transparent 65%),#09281f}
 aside:before{content:"";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(#9eead609 1px,transparent 1px),linear-gradient(90deg,#9eead609 1px,transparent 1px);background-size:46px 46px}
 .monitor{width:min(100%,700px);min-width:0;--mint:#77edbc;--muted:#afc8bd;--line:#ccefe322;font-variant-numeric:tabular-nums}
@@ -43,7 +43,7 @@ canvas{display:block;width:100%;height:clamp(180px,24vh,260px);margin-top:12px}
 @media(prefers-reduced-motion:reduce){.dot{animation:none}.track i{transition:none}}
 {% block extra_styles %}{% endblock %}
 </style></head><body>
-<main><div class="brand">{% include "account/portfolio_icon.html" %}Portfolio</div>
+<main><div class="brand">{% include "account/portfolio_icon.html" %}QuantForge</div>
 <section class="signup">
 {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
 {% block account_content %}
@@ -65,7 +65,7 @@ Continue with Google</button></form>
 <button type="button" id="eye" aria-label="Show password"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path id="slash" d="M3 3L21 21" visibility="hidden"/></svg></button></div>{{ form.password1.errors }}{{ form.password.errors }}
 {% if signin %}<div class="flex options"><label>{{ form.remember }} Remember me</label><a class="link" href="{% url 'account_reset_password' %}">Forgot password?</a></div>{% endif %}
 <button class="action primary"><span>{{ button }}</span><svg width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none"><path d="M2 10h15m-6-6 6 6-6 6"/></svg></button>
-</form><p class="switch">{% if signin %}New to Portfolio? <a class="link" href="{{ signup_url }}">Create account</a>{% else %}Already have an account? <a class="link" href="{{ login_url }}">Sign in</a>{% endif %}</p>
+</form><p class="switch">{% if signin %}New to QuantForge? <a class="link" href="{{ signup_url }}">Create account</a>{% else %}Already have an account? <a class="link" href="{{ login_url }}">Sign in</a>{% endif %}</p>
 {% endblock %}
 </section></main>
 <aside aria-label="Animated portfolio risk preview"><div class="monitor" id="monitor">

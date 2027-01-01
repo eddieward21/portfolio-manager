@@ -4,14 +4,16 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Monitoring · Portfolio</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    <title>Monitoring · QuantForge</title>
+    {% include "account/theme.html" %}
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=forge-1">
 </head>
 <body>
-    {% include "portfolio/navbar.html" with active="monitoring" %}
+    {% include "portfolio/navbar.html" with active="settings" %}
     <main class="dashboard" id="monitor">
         <div class="section-heading">
             <div>
+                <a href="{% url 'account_settings' %}">← Settings</a>
                 <h1>Monitoring</h1>
                 <p class="muted">All workers and feeds · Your brokerage connections · Eastern time</p>
             </div>
@@ -22,5 +24,6 @@
         </div>
         <div id="monitor-results">{% include "portfolio/monitor_results.html" %}</div>
     </main>
+    <script src="{% static 'portfolio/monitoring.js' %}?v=settings" defer></script>
 </body>
 </html>

@@ -50,7 +50,7 @@
         let svg = '<svg viewBox="0 0 700 212" role="img" aria-label="' + $("chart-title").textContent + '">';
         for (let j = 0; j <= 4; j++) {
             const y = low + (high-low)*j/4, x = first + (last-first)*j/4;
-            svg += '<path stroke="#d9dfd8" d="M78 ' + Y(y) + 'H658"/>';
+            svg += '<path stroke="var(--line)" d="M78 ' + Y(y) + 'H658"/>';
             svg += '<text text-anchor="end" x="70" y="' + (Y(y)+4) + '">' +
                 (view ? fmt(y, 1) + "%" : "$" + Math.round(y).toLocaleString()) + '</text>';
             svg += '<text text-anchor="middle" x="' + X(x) + '" y="201">' +
@@ -64,11 +64,11 @@
                     '" fill="' + color + '" opacity=".13"/><polyline points="' + path + '" fill="none" stroke="' + color + '" stroke-width="3"/></g>';
             }
             svg += '<path stroke="#718078" d="M78 ' + zero + 'H658"/><path stroke="#718078" stroke-dasharray="4 4" d="M' + X(data.spot) + ' 18V176"/>';
-            svg += '<circle cx="' + X(q.breakeven) + '" cy="' + zero + '" r="5" fill="#145440"/>';
+            svg += '<circle cx="' + X(q.breakeven) + '" cy="' + zero + '" r="5" fill="var(--green)"/>';
         } else {
-            svg += '<polyline fill="none" stroke="#145440" stroke-width="3" points="' + path + '"/>';
+            svg += '<polyline fill="none" stroke="var(--green)" stroke-width="3" points="' + path + '"/>';
             for (const [x, y] of points) svg += '<circle cx="' + X(x) + '" cy="' + Y(y) +
-                '" r="4" fill="#145440"><title>' + x + ' · ' + fmt(y) + '%</title></circle>';
+                '" r="4" fill="var(--green)"><title>' + x + ' · ' + fmt(y) + '%</title></circle>';
         }
         $("plot").innerHTML = svg + "</svg>";
     }

@@ -118,6 +118,7 @@
     }
 
     function draw() {
+        const palette = getComputedStyle(document.documentElement);
         const active = series.filter((input) => input.checked).map((input) => input.dataset.series);
         const points = snapshot.curve.length ? snapshot.curve :
             Object.keys(snapshot.historical?.spot ?? {}).map(Number).sort((a, b) => a - b)
@@ -140,8 +141,8 @@
         const y = (rate) => height - 30 - (rate - min + pad) / (max - min + 2 * pad) * (height - 50);
 
         ctx.font = "12px system-ui";
-        ctx.fillStyle = "#526158";
-        ctx.strokeStyle = "#d5ddd7";
+        ctx.fillStyle = palette.getPropertyValue("--muted");
+        ctx.strokeStyle = palette.getPropertyValue("--line");
         ctx.textAlign = "right";
         for (let step = 0; step <= 4; step++) {
             const rate = min - pad + step * (max - min + 2 * pad) / 4;
@@ -268,6 +269,7 @@
         cards();
         draw();
     }));
+    document.addEventListener("themechange", draw);
     new ResizeObserver(draw).observe(canvas);
     refresh();
 })();

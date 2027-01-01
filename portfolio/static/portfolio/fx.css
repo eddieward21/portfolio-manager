@@ -11,7 +11,7 @@
 #fx :is(td, th):not(:first-child) { text-align: right; }
 #fx td { padding: 8px 5px; }
 #fx tbody tr { cursor: pointer; }
-#fx tbody tr:hover, #fx tr.active { background: #edf4ee; }
+#fx tbody tr:hover, #fx tr.active { background: var(--soft); }
 #fx td button { padding: 4px; font-weight: 600; }
 #fx td svg { vertical-align: middle; }
 @media (max-width: 960px) {

@@ -37,6 +37,7 @@ from portfolio.views import (
     plaid_exchange,
     rebuild_history,
     history_status,
+    brokerage_import,
     plaid_link_token,
     remove_research_company,
     research,
@@ -44,6 +45,7 @@ from portfolio.views import (
     research_price_history,
     research_search,
     risk_control,
+    account_settings,
     treasury_curve_model,
 )
 
@@ -55,6 +57,7 @@ urlpatterns = [
     path("paper/quote/", paper_views.paper_quote, name="paper_quote"),
     path("paper/order/", paper_views.paper_order, name="paper_order"),
     path("paper/reset/", paper_views.paper_reset, name="paper_reset"),
+    path("settings/", account_settings, name="account_settings"),
     path("monitoring/", monitoring, name="monitoring"),
     path("risk-control/", risk_control, name="risk_control"),
     path("equity/backtest/start/", backtest_start, name="backtest_start"),
@@ -86,6 +89,7 @@ urlpatterns = [
     path("research/search/", research_search, name="research_search"),
     path("", dashboard, name="home"),
     path("plaid/link-token/", plaid_link_token, name="plaid_link_token"),
+    path("plaid/<int:pk>/import/", brokerage_import, name="brokerage_import"),
     path("plaid/<int:pk>/history/", history_status, name="history_status"),
     path("plaid/<int:pk>/history/rebuild/", rebuild_history, name="rebuild_history"),
     path("plaid/exchange/", plaid_exchange, name="plaid_exchange"),

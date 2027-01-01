@@ -19,7 +19,7 @@
             return x.toFixed(1) + "," + y.toFixed(1);
         }).join(" ");
         const move = 100 * (values.at(-1) / values[0] - 1);
-        return {samples, lo, hi, points, move, color:move >= 0 ? "#145440" : "#ac4938"};
+        return {samples, lo, hi, points, move, color:move >= 0 ? "var(--green)" : "var(--loss)"};
     }
 
     function draw() {
@@ -46,7 +46,7 @@
         const axes = Array.from({length:5}, (_,j) => {
             const day = samples[Math.round(j*(samples.length-1)/4)][0].slice(5);
             const y = 24 + j * 58.75;
-            return `<path d="M88 ${y}h640" stroke="#d9dfd8"/>
+            return `<path d="M88 ${y}h640" stroke="var(--line)"/>
                 <text x="78" y="${y+5}" text-anchor="end">${price(id,hi-(hi-lo)*j/4)}</text>
                 <text x="${88+160*j}" y="295" text-anchor="${j===4?"end":"middle"}">${day}</text>`;
         }).join("");

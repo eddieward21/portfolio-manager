@@ -27,13 +27,13 @@ function fixture() {
   return run;
 }
 
-test("risk step validates windows, overrides and escalation before step six",()=>{
+test("risk step validates windows and individual overrides before step six",()=>{
   const run = fixture();
   assert.equal(run("cfg.risk.enabled"),false);
   assert.match(run("cfg.risk.enabled=true; riskSettings()"), /Expected shortfall/);
   assert.equal(run("cfg.risk.limits[0].days=1;go(5);page"),4);
-  assert.equal(run("cfg.risk.limits[0].days=21;cfg.risk.ladder[0]=3;ready(4)"),false);
-  assert.equal(run("cfg.risk.ladder[0]=0;Object.assign(cfg.risk.limits[0],{override:true,hard:1});ready(4)"),false);
+  assert.doesNotMatch(run("riskSettings()"), /Simultaneous breaches/);
+  assert.equal(run("Object.assign(cfg.risk.limits[0],{days:21,hard:1});ready(4)"),false);
   assert.equal(run("cfg.risk.limits[0].hard=20;go(5);page"),5);
 });
 
@@ -50,13 +50,24 @@ test("risk measures use the full window, current weights and the adverse tail",(
   assert.ok(Math.abs(e-.245/2)<1e-9);
   assert.equal(sector,.75);
   assert.equal(run("r.confidence=1;measure([100,90])[3]"),.249/2);
-  assert.equal(run("assess(r,[.10,.25,.02,.02,.03,.30]).action"),5);
+});
+
+test("ordinary breaches only report, individual overrides control exposure",()=>{
+  const run = fixture();
+  run(`const r=defaultRisk(), ordinary=assess(r,[.10,.25,.02,.02,.03,.30])`);
+  assert.equal(run("r.limits.every(x=>x.override)"),true);
+  assert.equal(run("ordinary.hits.length"),6);
+  assert.equal(run("ordinary.action"),0);
+  assert.equal(run("ordinary.trim"),false);
+  assert.equal(run("assess(r,[.2,0,0,0,0,0]).action"),5);
+  assert.equal(run("assess(r,[0,.4,.05,.04,.06,0]).action"),4);
+  assert.equal(run("r.limits[0].override=false;assess(r,[.25,0,0,0,0,0]).action"),0);
 });
 
 test("next-close liquidation absorbs the intervening loss and leaves baseline intact",()=>{
   const run = fixture();
   const result = run(`cfg.risk.enabled=true;cfg.capital=100;cfg.risk.limits.forEach((x,i)=>x.active=i===2);
-    cfg.risk.ladder.fill(5);
+    cfg.risk.limits[2].action=5;
     dailyTrial(cfg,{blocks:[[0,-.1,-.1,.25].map((v,i)=>({moves:[v],date:"D"+i}))],
     symbols:["AAA"],groups:["Tech"],prior:[],warmup:0,dates:["start"],weightsById:{0:1}},[0],[{0:true}])`);
   assert.equal(result.original[1],100);
@@ -73,21 +84,24 @@ test("caps are absolute, exits remain available and recovery waits for shadow cl
     const tick=hits=>updatePolicy(state,r,clear,{hits})`);
   assert.ok(Math.abs(run("sum(constrained(book,null,state,['A','B'],r))")-.5)<1e-12);
   assert.equal(run("state.action=1;sum(constrained(book,[0,.8],state,['A','B'],r))"),.2);
-  assert.equal(run("state.action=5;for(let i=0;i<6;i++)tick([2]);state.action"),5);
+  assert.equal(run("updatePolicy(state,r,assess(r,[.2,0,0,0,0,0]),clear);for(let i=0;i<6;i++)tick([2]);state.action"),5);
   assert.equal(run("for(let i=0;i<5;i++)tick([]);state.action"),4);
   assert.equal(run("for(let i=0;i<5;i++)tick([]);state.action"),3);
 });
 
 test("daily mode supports all methods, rolling restarts and saved results",async()=>{
   const run=fixture();
-  run("cfg.risk.enabled=true;go(5)");
+  run("cfg.risk.enabled=true;cfg.risk.limits[5].override=false;go(5)");
   for (const method of [0,1,2,3,4]) {
     await run(`cfg.method=${method};cfg.rules=[0];cfg.reset=1;draw();run()`);
     assert.equal(run("page"),"result",run('$("message").textContent'));
     assert.match(run("result()"),/Daily risk results/);
     assert.equal(run("current.path.at(-1)"),run("current.riskReport.uncontrolled.end"));
     if (method===3) assert.equal(run("current.windows.length"),12);
-    run("saveRun();fresh();openRun(0);edit();go(1);go(2);go(3);go(4);go(5)");
+    run("current.c.risk.ladder=[0,1,2,3,4,5];saveRun();fresh();openRun(0);edit();go(1);go(2);go(3);go(4);go(5)");
+    assert.equal(run("cfg.risk.ladder"),undefined);
+    assert.equal(run("cfg.risk.limits[5].override"),false);
+    assert.equal(run("saved[0].c.risk.ladder.length"),6);
     assert.equal(run("cfg.risk.enabled"),true);
   }
 });
@@ -95,14 +109,15 @@ test("daily mode supports all methods, rolling restarts and saved results",async
 test("sector overrides trim only concentrated sectors and use funded combined weights",()=>{
   const run = fixture();
   run(`const r=defaultRisk(), strategyBook=dailyBook(100,[.5,.3,.2]), base=dailyBook(300,[0,0,0]);
-    Object.assign(r.limits[5],{override:true});
     const decision=assess(r,[null,null,0,0,0,.8])`);
   assert.equal(run("decision.trim"),true);
   assert.equal(run("sectorWeights(fractions(measured([strategyBook,base],2)),['A','A','B']).get('A')"),.2);
   const [a,b,c] = run("constrained(strategyBook,null,decision,['A','A','B'],r)");
   assert.ok(Math.abs(a+b-.3)<1e-12);
   assert.equal(c,.2);
-  assert.equal(run("assess(r,[.11,.26,.02,0,0,.8]).action"),3);
+  const combined = run("assess(r,[.11,.40,.02,0,0,.8])");
+  assert.equal(combined.action,3);
+  assert.equal(combined.trim,true);
 });
 
 test("daily observations retain the drawdown at each close, warming up only with prior data",()=>{
@@ -126,7 +141,7 @@ test("daily observations retain the drawdown at each close, warming up only with
 
 test("breach counts track separate episodes and sectors reflect fills rather than orders",()=>{
   const run=fixture();
-  const result = run(`cfg.risk.enabled=true; cfg.capital=10000;
+  const result = run(`cfg.risk.enabled=true; cfg.capital=10000; cfg.risk.limits[2].override=false;
     cfg.risk.limits.forEach((x,i)=>x.active=i===2);
     dailyTrial(cfg,{blocks:[[0,-.1,-.1,.1,-.1].map((v,i)=>({moves:[v],date:"D"+i}))],
       symbols:["AAA"],groups:["Tech"],prior:[],warmup:0,dates:["start"],weightsById:{0:1}},[0],[{0:true}])`);

@@ -50,9 +50,10 @@ def save_snapshots(connection_id, payload, observed_at, *, midnight_date=None, m
     for holding in payload["holdings"]:
         holdings_by_account[holding["account_id"]].append(holding)
 
+    excluded = set(connection.accounts.filter(is_active=False).values_list("provider_account_id", flat=True))
     saved = 0
     for row in payload["accounts"]:
-        if row["type"] != "investment":
+        if row["type"] != "investment" or row["account_id"] in excluded:
             continue
 
         balances = row["balances"]
@@ -68,7 +69,6 @@ def save_snapshots(connection_id, payload, observed_at, *, midnight_date=None, m
                 "name": row["name"],
                 "mask": row.get("mask") or "",
                 "currency": currency,
-                "is_active": True,
             },
         )
 

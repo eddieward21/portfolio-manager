@@ -1,7 +1,7 @@
 """Call Plaid Sandbox and encrypt the access tokens used for brokerage sync."""
 
 import requests
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 
@@ -64,6 +64,14 @@ def create_link_token(user_id):
 
 def exchange_public_token(public_token):
     return _post("/item/public_token/exchange", public_token=public_token)
+
+
+def remove_item(encrypted_token):
+    try:
+        token = token_cipher().decrypt(encrypted_token.encode()).decode()
+    except InvalidToken:
+        raise PlaidError("Unable to unlock this connection.") from None
+    _post("/item/remove", access_token=token)
 
 
 def fetch_accounts(access_token):

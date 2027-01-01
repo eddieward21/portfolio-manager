@@ -4,8 +4,9 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Fixed Income</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    <title>Fixed Income · QuantForge</title>
+    {% include "account/theme.html" %}
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=forge-1">
     <script src="{% static 'portfolio/bonds_chart.js' %}?v=curve-models" defer></script>
     <link rel="stylesheet" href="{% static 'portfolio/market_overview.css' %}?v=bonds">
     <link rel="stylesheet" href="{% static 'portfolio/live_bonds.css' %}?v=history-fallback">

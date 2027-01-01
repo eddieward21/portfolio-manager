@@ -2,11 +2,11 @@
 {% block page_title %}{% if process == "connect" %}Connect{% else %}Sign in with{% endif %} {{ provider.name }}{% endblock %}
 {% block extra_styles %}
 .connection{display:flex;align-items:center;margin-bottom:28px}
-.connection span{display:grid;place-items:center;width:60px;height:60px;background:#fffefa;border:1px solid #d4ded6;border-radius:17px;box-shadow:0 3px 6px #12352408}
+.connection span{display:grid;place-items:center;width:60px;height:60px;color:var(--green);background:var(--surface);border:1px solid var(--line);border-radius:17px;box-shadow:0 3px 6px #12352408}
 .connection span svg{width:30px;height:30px}
 .connection>svg{width:64px;color:#65917e}
 .confirm .primary{margin:0}
-.back{display:flex;justify-content:center;align-items:center;gap:7px;margin-top:22px;color:#205b46;font-size:14px;font-weight:600;text-decoration:none}
+.back{display:flex;justify-content:center;align-items:center;gap:7px;margin-top:22px;color:var(--green);font-size:14px;font-weight:600;text-decoration:none}
 .back:hover{text-decoration:underline}
 {% endblock %}
 {% block account_content %}

@@ -4,9 +4,10 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Equity{% if risk_page %} · Risk management{% elif backtest_page %} · Backtest{% endif %}</title>
+    <title>Equity{% if risk_page %} · Risk management{% elif backtest_page %} · Backtest{% endif %} · QuantForge</title>
     <link rel="stylesheet" href="{% static 'portfolio/equity_risk.css' %}">
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    {% include "account/theme.html" %}
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=forge-1">
     {% if not risk_page and not backtest_page %}
     <link rel="stylesheet" href="{% static 'portfolio/equity_chart.css' %}">
     <script src="{% static 'portfolio/equity_indicators.js' %}?v=intraday-2" defer></script>
@@ -27,7 +28,7 @@
             color: var(--green);
             font-weight: 600;
         }
-        [data-news-toggle]:hover { background: #edf3ed; }
+        [data-news-toggle]:hover { background: var(--soft); }
         #research, #company-news { scroll-margin-top: 16px; }
         .research-page {
             grid-template-columns: minmax(0, 1fr);

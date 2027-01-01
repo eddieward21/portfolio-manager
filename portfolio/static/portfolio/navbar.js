@@ -1,12 +1,20 @@
 (() => {
-    const menu = document.querySelector(".derivatives-menu");
-    document.addEventListener("click", event => {
-        if (!menu.contains(event.target)) menu.open = false;
+    const sidebar = document.getElementById("sidebar");
+    document.querySelector(".menu-button").addEventListener("click", () => sidebar.showModal());
+    sidebar.addEventListener("click", event => {
+        if (event.clientX > sidebar.getBoundingClientRect().right) sidebar.close();
     });
-    document.addEventListener("keydown", event => {
-        if (menu.open && event.key === "Escape") {
-            menu.open = false;
-            menu.querySelector("summary").focus();
+
+    const root = document.documentElement;
+    const toggle = document.getElementById("dark-mode");
+    toggle.checked = root.dataset.theme === "dark";
+    toggle.addEventListener("change", () => {
+        root.dataset.theme = toggle.checked ? "dark" : "light";
+        try {
+            localStorage.setItem("quantforge-theme", root.dataset.theme);
+        } catch {
+            // Storage can be disabled. Keep the choice for the current page.
         }
+        document.dispatchEvent(new Event("themechange"));
     });
 })();

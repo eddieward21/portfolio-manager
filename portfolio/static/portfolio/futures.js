@@ -42,9 +42,9 @@
     const hi=Math.max(...p), range=hi-Math.min(...p);
     const x=j=>102+462*(months[j]-months[0])/(months[4]-months[0]), y=j=>24+174*(hi-p[j])/range;
     const points=p.map((_,j)=>x(j)+","+y(j)).join(" ");
-    $("chart").innerHTML=p.map((_,j)=>`<path d="M84 ${24+j*43.5}h512" stroke="#d9dfd8"/><text x="76" y="${29+j*43.5}" text-anchor="end">${price(hi-range*j/4)}</text>`).join("")+
-      `<polygon points="102,216 ${points} 564,216" fill="#145440" opacity=".06"/><polyline points="${points}" fill="none" stroke="#145440" stroke-width="3"/>`+
-      p.map((_,j)=>`<circle cx="${x(j)}" cy="${y(j)}" r="${i===j?8:5}" fill="#145440" stroke="white" stroke-width="2"/><text text-anchor="middle" x="${x(j)}" y="242" font-weight="${i===j?700:400}">${$("month").options[j].text.slice(0,3)} ’${codes[j].slice(-2)}</text>`).join("");
+    $("chart").innerHTML=p.map((_,j)=>`<path d="M84 ${24+j*43.5}h512" stroke="var(--line)"/><text x="76" y="${29+j*43.5}" text-anchor="end">${price(hi-range*j/4)}</text>`).join("")+
+      `<polygon points="102,216 ${points} 564,216" fill="var(--green)" opacity=".06"/><polyline points="${points}" fill="none" stroke="var(--green)" stroke-width="3"/>`+
+      p.map((_,j)=>`<circle cx="${x(j)}" cy="${y(j)}" r="${i===j?8:5}" fill="var(--green)" stroke="white" stroke-width="2"/><text text-anchor="middle" x="${x(j)}" y="242" font-weight="${i===j?700:400}">${$("month").options[j].text.slice(0,3)} ’${codes[j].slice(-2)}</text>`).join("");
   }
   for(const name of Object.keys(markets)){
     const b=document.createElement("button"); b.textContent=name; b.onclick=()=>filter(name); $("tabs").append(b);

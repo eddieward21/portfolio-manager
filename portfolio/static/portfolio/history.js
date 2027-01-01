@@ -5,7 +5,12 @@ document.querySelectorAll("[data-history]").forEach((label) => {
             if (!response.ok || response.redirected) return;
             const status = await response.json();
             label.textContent = status.message;
-            if (!status.pending) {
+            const changed = label.dataset.state && (
+                label.dataset.state !== status.state ||
+                Number(label.dataset.results) !== Object.keys(status.accounts).length ||
+                Number(label.dataset.attempt) !== status.attempts
+            );
+            if (!status.pending || changed) {
                 window.location.reload();
                 return;
             }

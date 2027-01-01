@@ -50,6 +50,54 @@ class PlaidFlowTests(TestCase):
                     net_equity=1000,
                 )
 
+    @patch.object(plaid, "_post")
+    def test_disconnect_live_accounts(self, post):
+        link = BrokerConnection.objects.get(provider_connection_id="item-flow")
+        other = get_user_model().objects.create_user(username="other")
+        for owner, provider in [(other, "plaid"), (link.owner, "paper")]:
+            BrokerConnection.objects.create(owner=owner, provider=provider, provider_connection_id=provider,
+                                            encrypted_access_token=link.encrypted_access_token)
+        url = "/settings/"
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(link.owner)
+        self.assertNotContains(self.client.get(url), 'id="monitor-link"')
+        self.assertEqual(self.client.post(url).status_code, 400)
+        post.assert_not_called()
+        post.side_effect = [plaid.PlaidError("offline"), {}]
+        self.assertContains(self.client.post(url, {"confirm": "disconnect"}, follow=True), "Please retry")
+        self.assertTrue(link.accounts.filter(is_active=True).exists())
+        self.assertContains(self.client.post(url, {"confirm": "disconnect"}, follow=True), "are disconnected")
+        post.assert_called_with("/item/remove", access_token="token")
+        self.assertEqual(post.call_count, 2)
+        link.refresh_from_db()
+        self.assertEqual((link.status, link.encrypted_access_token), ("disabled", ""))
+        self.assertFalse(link.accounts.filter(is_active=True).exists())
+        self.assertEqual(BrokerConnection.objects.filter(status="active").count(), 2)
+        self.assertEqual(AccountValuation.objects.count(), 4)
+
+    @patch.object(plaid, "_post")
+    def test_account_actions(self, post):
+        account = self.ending["first"].account
+        link = account.connection
+        self.client.force_login(link.owner)
+        url = "/settings/"
+        page = self.client.get(url)
+        self.assertContains(page, "Delete all accounts")
+        self.assertContains(page, "Disconnect all accounts")
+        self.assertNotContains(page, ">Disconnect</button>")
+        self.client.post(url, {"confirm": "disconnect", "account": account.pk})
+        account.refresh_from_db()
+        self.assertFalse(account.is_active)
+        self.assertEqual(account.valuations.count(), 2)
+        self.client.post(url, {"confirm": "delete", "account": account.pk})
+        self.assertFalse(account.valuations.exists())
+        self.assertTrue(link.accounts.get(pk=account.pk).data_deleted)
+        self.assertEqual(self.ending["second"].account.valuations.count(), 2)
+        post.assert_not_called()
+        self.client.post(url, {"confirm": "delete", "account": "all"})
+        post.assert_called_once_with("/item/remove", access_token="token")
+        self.assertFalse(BrokerConnection.objects.filter(pk=link.pk).exists())
+
     def sync(self, rows, *, securities=None, updated_at=REFRESHED, covered=("first", "second"), today=TODAY):
         command = "portfolio.management.commands.sync_plaid_trades"
         with (

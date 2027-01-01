@@ -1,0 +1,103 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Brokerage import · QuantForge</title>
+    {% include "account/theme.html" %}
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=forge-1">
+    <script src="{% static 'portfolio/history.js' %}?v=import-1" defer></script>
+    <style>
+        .dashboard { max-width: 1100px; }
+        .status-grid, .progress { display: grid; gap: 12px; }
+        .progress { grid-auto-flow: column; gap: 4px; margin: 18px 0; }
+        .progress i { background: var(--line); height: 6px; border-radius: 4px; }
+        .progress .estimated { background: var(--gain); }
+        .progress .current { background: var(--warning); }
+        .progress .review { background: var(--loss); }
+        .status-grid { grid-template-columns: 2fr repeat(3, 1fr) 1em; padding: 16px 0; }
+        summary { cursor: pointer; overflow-wrap: anywhere; }
+        summary::after { content: "+"; }
+        details[open] summary::after { content: "−"; }
+        details { border-top: 1px solid var(--line); }
+        details p { padding-bottom: 16px; }
+        .warning { color: var(--warning); }
+        @media(max-width: 720px) {
+            div.status-grid { display: none; }
+            summary.status-grid { grid-template-columns: 1fr auto; }
+            summary span { grid-column: 1; }
+            summary span::before { content: attr(data-label) " · "; color: var(--muted); }
+            summary::after { grid-area: 1/2; }
+        }
+    </style>
+</head>
+<body>
+{% include "portfolio/navbar.html" with active="settings" %}
+<main class="dashboard">
+    <a href="{% url 'account_settings' %}">← Brokerage connections</a>
+    <div class="section-heading">
+        <h1>Brokerage import</h1>
+        <a href="{% url 'dashboard' %}">View portfolio →</a>
+    </div>
+    <p>{{ connection.institution_name }} · Connected via Plaid · {{ accounts|length }} active account{{ accounts|length|pluralize }}</p>
+    <section class="panel">
+        <div class="section-heading">
+            <h2>{% if accounts %}{{ published }} of {{ accounts|length }} accounts with estimates{% else %}Waiting for account details{% endif %}</h2>
+            <strong class="{% if job.state == 'review' %}loss{% elif job.state == 'waiting' %}warning{% endif %}">
+                {% if not job %}No history job{% elif job.state == "waiting" %}Retry scheduled
+                {% elif job.state == "review" %}Review required{% else %}{{ job.state|capfirst }}{% endif %}
+            </strong>
+        </div>
+        <div class="progress" aria-hidden="true">
+            {% for account, result in accounts %}<i class="{% if result.legacy %}estimated{% else %}{{ result.state }}{% endif %}"></i>{% endfor %}
+        </div>
+        <p role="status" {% if job.due %}data-history="{% url 'history_status' connection.pk %}"
+           data-state="{{ job.state }}" data-results="{{ job.report|length }}" data-attempt="{{ job.attempts }}"{% endif %}>
+            {{ job.message|default:"Saved valuations may exist without a reconstruction report." }}
+        </p>
+        {% if job.due %}
+            <small class="muted">Updating automatically · Attempt {{ job.attempts }}
+            {% if job.state == "waiting" %} · Connection retry {{ job.due|date:"M j, Y H:i T" }}{% endif %}</small>
+        {% else %}
+            <form method="post" action="{% url 'rebuild_history' connection.pk %}">
+                {% csrf_token %}
+                <button type="submit">{% if job %}Rebuild history{% else %}Start reconstruction{% endif %}</button>
+            </form>
+        {% endif %}
+    </section>
+    <section class="panel">
+        <h2>Account history</h2>
+        <div class="status-grid muted"><span>Account</span><span>History</span><span>Forward replay</span><span>Recorded checks</span></div>
+        {% for account, result in accounts %}
+            <details {% if result.state == "review" or result.state == "current" or result.hourly %}open{% endif %}>
+                <summary class="status-grid">
+                    <strong>{{ account.name }} {% if account.mask %}••{{ account.mask }}{% endif %}</strong>
+                    <span data-label="History" class="{% if result.state == 'review' %}loss{% endif %}">
+                        {% if result.legacy %}Last estimate{% elif result.state == "current" %}Current only{% elif result %}{{ result.state|capfirst }}{% elif job.due %}Pending{% else %}No report{% endif %}
+                    </span>
+                    <span data-label="Replay" class="{% if result.replay == 'passed' %}gain{% elif result.replay == 'failed' %}loss{% endif %}">
+                        {% if result.legacy %}Unavailable{% elif result.replay == "not_run" %}Not run{% else %}{{ result.replay|capfirst|default:"—" }}{% endif %}
+                    </span>
+                    <span data-label="Checks" {% if result.checks == 0 %}class="warning"{% endif %}>
+                        {% if result.state == "estimated" %}{{ result.checks }} date{{ result.checks|pluralize }}{% else %}—{% endif %}
+                    </span>
+                </summary>
+                <p class="muted">
+                    {% if result.legacy %}{{ result.legacy }}
+                    {% elif result.reason %}{{ result.reason }}. No new history was published for this account.
+                    {% elif result.start %}{{ result.start }} – {{ result.end }} · {{ result.checks }} recorded dates checked.
+                        {% if result.hourly %}Estimated from the last available regular-session hourly trade bar for {{ result.hourly|join:", " }}.{% endif %}
+                    {% else %}No account result available for this run.{% endif %}
+                </p>
+            </details>
+        {% empty %}<p>No active accounts reported yet.</p>{% endfor %}
+    </section>
+    <section class="panel">
+        <h2>What does a passed replay mean?</h2>
+        <p>Starting with inferred opening holdings, the worker reapplies splits and transactions. It compares daily cash and quantities with the reverse calculation and the final balances with Plaid. Missing transactions can still go undetected.</p>
+        <p class="muted">Recorded checks use saved confirmed or closing snapshots. Zero checks means no recorded dates were compared. Current holdings sync separately.</p>
+    </section>
+</main>
+</body>
+</html>

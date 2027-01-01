@@ -89,6 +89,7 @@ if (panel) {
     }
 
     function draw() {
+        const palette = getComputedStyle(document.documentElement);
         const width = chart.clientWidth;
         const height = chart.clientHeight;
         if (!data || !context || width < 120 || height < 60) return;
@@ -128,8 +129,8 @@ if (panel) {
         const x = (time) => span ? left + (time - first) / span * (right - left) : (left + right) / 2;
         const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
 
-        context.strokeStyle = "#d9dfd8";
-        context.fillStyle = "#5c6962";
+        context.strokeStyle = palette.getPropertyValue("--line");
+        context.fillStyle = palette.getPropertyValue("--muted");
         for (let i = 0; i <= 4; i += 1) {
             const value = min + (max - min) * i / 4;
             context.beginPath();
@@ -151,8 +152,8 @@ if (panel) {
         }
 
         context.beginPath();
-        context.strokeStyle = "#145440";
-        context.fillStyle = "#145440";
+        context.strokeStyle = palette.getPropertyValue("--green");
+        context.fillStyle = palette.getPropertyValue("--green");
         context.lineWidth = 2;
         for (const [index, point] of data.points.entries()) {
             if (index === 0) context.moveTo(x(point.time), y(point.price));
@@ -357,5 +358,6 @@ if (panel) {
     document.addEventListener("visibilitychange", visibilityChanged);
     window.addEventListener("pagehide", () => request?.abort());
     window.addEventListener("pageshow", visibilityChanged);
+    document.addEventListener("themechange", draw);
     new ResizeObserver(draw).observe(chart);
 }

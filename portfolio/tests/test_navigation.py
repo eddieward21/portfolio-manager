@@ -18,6 +18,11 @@ class NavigationTests(TestCase):
                 response = self.client.get(reverse(page))
                 self.assertContains(response, f'href="{reverse(page)}" aria-current="page"')
                 self.assertContains(response, 'href="/bonds/">Fixed Income</a>')
-                menu = response.content.decode().split('<details class="derivatives-menu">')[1].split('</details>')[0]
-                for name in ("options", "futures"):
+                self.assertContains(response, 'aria-controls="sidebar"')
+                self.assertContains(response, f'<a class="account-action" href="{reverse("account_settings")}">Settings</a>')
+                self.assertContains(response, 'role="switch" id="dark-mode"')
+                self.assertContains(response, 'QuantForge')
+                self.assertNotContains(response, 'id="monitor-link"')
+                menu = response.content.decode().split('<dialog id="sidebar"')[1].split('</dialog>')[0]
+                for name in ("dashboard", "equity", "bonds", "fx", "options", "futures", "account_settings"):
                     self.assertIn(f'href="{reverse(name)}"', menu)

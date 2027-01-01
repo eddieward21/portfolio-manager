@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id),
 const research = JSON.parse($("research-symbols").textContent);
 const sectors = [...new Set(research.map(a => a.sector))];
 const assets = research.map(a => ({ ...a, c: sectors.indexOf(a.sector) }));
-const colors = ["#145440", "#41957b", "#6688b6", "#d3963f", "#8968a1", "#bb6856", "#908744", "#5096a6"];
+const colors = ["var(--green)", "#41957b", "#6688b6", "#d3963f", "#8968a1", "#bb6856", "#908744", "#5096a6"];
 const presets = ["No portfolio", "Equal-weight Research"];
 const weights = [{}, Object.fromEntries(assets.map(a => [a.s, 100 / assets.length]))];
 const portfolioName = r => r.assets ? esc(r.c.label || presets[r.c.base]) : "Archived sample";
@@ -843,7 +843,7 @@ function chart(r, lines) {
       (y(v) + 4) +
       '">' +
       (chartMode === "return" ? pct(v) : usd(v)) +
-      '</text><path stroke="#d9dfd8" d="M102 ' +
+      '</text><path stroke="var(--line)" d="M102 ' +
       y(v) +
       'H846"/>';
   }
@@ -1037,6 +1037,7 @@ function openRun(i) {
 function edit() {
   cfg = structuredClone(current.c);
   cfg.risk ??= defaultRisk();
+  delete cfg.risk.ladder;
   cfg.end ??= $("equity-backtest").dataset.end;
   if (cfg.kind == null) Object.assign(cfg, {kind:cfg.base?3:5, index:cfg.base?2:0,
     label:presets[cfg.base], mix:weights[cfg.base] || {}, indexFund:0, rebalance:0});
