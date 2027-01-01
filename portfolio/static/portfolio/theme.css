@@ -1,0 +1,43 @@
+:root {
+    color-scheme: light;
+    --paper: #f5f5ef;
+    --surface: #fffefa;
+    --ink: #142f29;
+    --muted: #5d706a;
+    --line: #dde3dc;
+    --green: #086248;
+    --soft: #e6f1ea;
+    --copper: #ce7848;
+    --on-green: white;
+    --gain: #087041;
+    --loss: #a53737;
+    --warning: #855309;
+    --note: #fcf6e9;
+    --comparison: #3667a6;
+}
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #0d1c19;
+    --surface: #152a25;
+    --ink: #f3f6ef;
+    --muted: #abc0b8;
+    --line: #365149;
+    --green: #82e0b4;
+    --soft: #214839;
+    --copper: #f3a774;
+    --on-green: #092b21;
+    --gain: #82e0b4;
+    --loss: #ff9887;
+    --warning: #f6c17c;
+    --note: #413322;
+    --comparison: #97baf6;
+}
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--green);
+    font: bold 27px Georgia, serif;
+    letter-spacing: -1.3px;
+}
+.brand svg { width: 37px; height: 37px; }

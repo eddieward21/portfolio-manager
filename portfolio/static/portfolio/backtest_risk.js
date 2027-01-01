@@ -6,10 +6,9 @@ const caps = [1, 1, .75, .5, .25, 0];
 function defaultRisk() {
   return {
     enabled:false, scope:0, target:0, confidence:0, cooldown:5, clear:5, recovery:0,
-    ladder:[0,1,2,3,4,5],
     limits:[10,25,2,2,3,30].map((limit,i) => ({
       active:true, limit, days:[21,21,1,252,252,null][i],
-      override:false, hard:[20,40,5,4,6,40][i], action:[5,3,1,3,4,6][i],
+      override:true, hard:[20,40,5,4,6,40][i], action:[5,3,1,3,4,6][i],
     })),
   };
 }
@@ -28,8 +27,6 @@ function riskError(c) {
       return riskNames[i] + " needs a positive limit and any override must be at least that limit.";
     if (i < 2 && (!days(x.days) || x.days < 2)) return "Use windows of 2–252 trading days.";
   }
-  if (r.ladder.some((v,i) => !Number.isInteger(v) || v < 0 || v > 5 || (i && v < r.ladder[i-1])))
-    return "Actions must stay as restrictive or get stricter with each additional breach.";
   return "";
 }
 
@@ -56,9 +53,7 @@ function riskSettings() {
         <td>${x.override?select(key+"action",actions.slice(0,i===5?7:6),x.action):"—"}</td>` : '<td colspan="4">Off</td>'}</tr>`;
     }).join("")}</tbody></table></div>
     <small>Drawdown and volatility wait for a full window. Tail estimates use current weights and 252 prior daily returns. Cash is excluded from sectors. Unknown holdings share an Unclassified bucket.</small>
-    <h3>Simultaneous breaches</h3><div class="fields">${r.ladder.map((v,i) =>
-      `<label>${i+1} active ${i?"limits":"limit"} ${select("ladder["+i+"]",actions.slice(0,6),v)}</label>`).join("")}</div>
-    <p>The strongest action wins. Caps limit invested exposure per affected account. Exits remain available.</p>
+    <p>Limits flag breaches and affect recovery. Only enabled overrides trigger interventions. The strongest exposure action applies alongside any sector trim. Exits remain available.</p>
     <h3>Recovery</h3><div class="fields"><label>Cooldown days ${number("cooldown",r.cooldown)}</label>
     <label>Consecutive clear days ${number("clear",r.clear)}</label>
     <label>Restore exposure ${select("recovery",["25 points every 5 sessions","Immediately after clearance"],r.recovery)}</label></div>
@@ -125,7 +120,7 @@ function assess(r, measures) {
       else action = Math.max(action,x.action);
     }
   });
-  return {hits, trim, action:Math.max(action,r.ladder[hits.length-1] ?? 0)};
+  return {hits, trim, action};
 }
 
 function updatePolicy(state,r,decision,shadow) {

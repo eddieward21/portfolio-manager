@@ -2,11 +2,11 @@
 #stats { grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); }
 #stats dt { text-transform:uppercase; font-size:12px; letter-spacing:.06em; font-weight:600; }
 #stats dd { font-size:21px; }
-#slope { color:var(--green); background:#e7f1ea; padding:4px 10px; border-radius:20px; font-size:13px; }
+#slope { color:var(--green); background:var(--soft); padding:4px 10px; border-radius:20px; font-size:13px; }
 #chart { display:block; width:100%; margin-top:16px; }
 #chart text { font-size:13px; fill:var(--muted); }
 .futures-grid table { margin-top:12px; }
 .futures-grid :is(th,td):not(:first-child) { text-align:right; }
-#chain tr:has([aria-pressed=true]) { background:#edf4ee; }
+#chain tr:has([aria-pressed=true]) { background:var(--soft); }
 @media (max-width:980px) { .futures-grid { grid-template-columns:100%; } }
 @media (max-width:620px) { #chart text { font-size:16px; } #stats { grid-template-columns:1fr 1fr; } }

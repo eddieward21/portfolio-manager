@@ -8,13 +8,13 @@
     {% else %}
     <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js" defer></script>
     {% endif %}
-    <script src="{% static 'portfolio/dashboard.js' %}?v=gateway-1" defer></script>
+    <script src="{% static 'portfolio/dashboard.js' %}?v=overview-2" defer></script>
 
-    <script src="{% static 'portfolio/history.js' %}" defer></script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Portfolio overview</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    <title>Portfolio overview · QuantForge</title>
+    {% include "account/theme.html" %}
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=forge-1">
     <style>
         .metric-visibility {
             display: flex;
@@ -158,7 +158,7 @@
         </dl>
         <p id="cash-flow-status" class="muted" role="status" hidden>Pending cash-flow reconciliation for the selected period.</p>
         <p id="estimated-history" class="muted" hidden>Includes estimated balances reconstructed from transactions and historical prices.</p>
-        <div class="overview-grid">
+        <div {% if paper_id %}class="overview-grid"{% endif %}>
             <section class="panel chart-panel">
                 <div class="section-heading">
                     <div>
@@ -196,8 +196,8 @@
                 </canvas>
             </section>
 
+            {% if paper_id %}
             <section id="connections" class="panel accounts">
-                {% if paper_id %}
                 <h2>Paper account</h2>
                 <div class="account">Available cash <strong>${{ paper.cash|floatformat:"2g" }}</strong></div>
                 <div class="account">Positions <strong>${{ paper.invested|floatformat:"2g" }}</strong></div>
@@ -211,33 +211,8 @@
                     <input type="hidden" name="account_id" value="{{ paper_id|unlocalize }}">
                     <button name="confirm" value="reset">Reset paper account</button>
                 </form>
-                {% else %}
-                <h2>Connected accounts</h2>
-
-                {% for connection in broker_connections %}
-                    <h3>{{ connection.institution_name }}</h3>
-
-                    {% if connection.status == "active" %}
-                        <span role="status" {% if connection.historyjob.due %}data-history="{% url 'history_status' connection.pk %}"{% endif %}>
-                            {{ connection.historyjob.message }}
-                        </span>
-                    {% endif %}
-                    {% for account in connection.accounts.all %}
-                        <div class="account">
-                            <strong>{{ account.name }}</strong>
-                            {% for key, summary in connection.historyjob.report.items %}
-                                {% if key == account.pk|stringformat:"s" %}<small>Last estimate · {{ summary }}</small>{% endif %}
-                            {% endfor %}
-                            {% if account.mask %}<span>••{{ account.mask }}</span>{% endif %}
-                        </div>
-                    {% empty %}
-                        <p class="muted">Connection saved. Account details are pending.</p>
-                    {% endfor %}
-                {% empty %}
-                    <p class="muted">Connect a brokerage to see your accounts here.</p>
-                {% endfor %}
-                {% endif %}
             </section>
+            {% endif %}
         </div>
 
         <dl class="panel metrics risk">

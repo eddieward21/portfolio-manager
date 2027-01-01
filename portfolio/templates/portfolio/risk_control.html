@@ -4,14 +4,16 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Risk Control Center · Portfolio</title>
-    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=nav-1">
+    <title>Risk Control Center · QuantForge</title>
+    {% include "account/theme.html" %}
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=forge-1">
 </head>
 <body>
-    {% include "portfolio/navbar.html" with active="risk_control" %}
+    {% include "portfolio/navbar.html" with active="settings" %}
 
     <main class="dashboard risk-control">
         <div>
+            <a href="{% url 'account_settings' %}">← Settings</a>
             <h1>Risk Control Center</h1>
             <p class="muted">Set limits for your portfolio. Leave a field blank to disable its limit.</p>
         </div>

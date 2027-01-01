@@ -8,6 +8,7 @@ from dateutil.relativedelta import relativedelta
 from exchange_calendars import get_calendar
 
 from .integrations import plaid
+from .market_calendar import market_close
 from .management.commands.sync_plaid_trades import (
     EXTERNAL_CASH, optional_decimal, transaction_kind,
 )
@@ -105,14 +106,73 @@ def prices(details, start, end):
     return close, splits, crypto
 
 
+class CurrentOnly(Review):
+    """The snapshot worker can track this account without backfilling history."""
+
+
+class Estimates(dict):
+    def __init__(self):
+        super().__init__()
+        self.hourly = {}
+
+
+def hourly_estimate(symbol, day):
+    """Use a traded bar near the end of the same regular session."""
+    cutoff = market_close(day)
+    if cutoff:
+        try:
+            ticker = yfinance.Ticker(symbol.replace(".", "-"))
+            bars = ticker.history(start=day, end=day + DAY, interval="1h", prepost=False,
+                                  auto_adjust=False, actions=True, raise_errors=True)
+            if ticker.history_metadata.get("currency") == "USD" and not bars["Stock Splits"].any():
+                for stamp, row in bars.sort_index(ascending=False).iterrows():
+                    if cutoff - timedelta(minutes=90) <= stamp < cutoff and row["Volume"] > 0:
+                        value = number(row["Close"])
+                        if value > 0:
+                            return value
+        except Exception as exc:
+            report("history", "Hourly data unavailable", error=exc)
+    raise Review(f"Missing required closing price for {symbol} on {day}")
+
+
+class ReplayMismatch(Review):
+    pass
+
+
+def validate_forward(cash, positions, events, quotes, history, end, current):
+    """Replay from before the first event through the live holdings date."""
+    quantities = positions.copy()
+    day = min(history)
+    while day <= end:
+        for sid in quantities:
+            quantities[sid] *= quotes[sid][1].get(day, Decimal(1))
+        for _, sid, change, amount in events[day]:
+            cash += amount
+            if change:
+                quantities[sid] += change
+        if day == end:
+            expected_cash, expected = current
+        else:
+            _, expected_cash, _, lines = history[day]
+            expected = {sid: line[0] for sid, line in lines.items()}
+        if abs(cash - expected_cash) > Decimal("0.01"):
+            raise ReplayMismatch(f"Cash mismatch on {day}")
+        for sid in quantities.keys() | expected.keys():
+            if abs(quantities.get(sid, ZERO) - expected.get(sid, ZERO)) > Decimal("0.00000001"):
+                raise ReplayMismatch(f"Quantity mismatch on {day}")
+        day += DAY
+
+
 def reconstruct(account, holdings, rows, securities, start, end, quotes, sessions):
     usd(account["balances"])
     events = read_events(rows, securities)
-    if not events or min(events) < start or max(events) > end:
+    if not events:
+        raise CurrentOnly("No usable transactions in the requested period")
+    if min(events) < start or max(events) > end:
         raise Review("No usable activity window")
     first = min(events)
-    if first > end - timedelta(days=30):
-        raise Review("Only recent activity available")
+    if first == end:
+        raise CurrentOnly("Activity starts today. No completed days to reconstruct")
     cash = number(account["balances"]["current"])
     positions = defaultdict(Decimal)
     reported_cash = None
@@ -131,7 +191,8 @@ def reconstruct(account, holdings, rows, securities, start, end, quotes, session
     for sid in symbols:
         if sid not in quotes:
             quotes[sid] = prices(securities[sid], start, end)
-    history = {}
+    current = cash, positions.copy()
+    history = Estimates()
     day = end
     while day >= first:
         if cash < Decimal("-0.01") or any(q < 0 for q in positions.values()):
@@ -143,9 +204,18 @@ def reconstruct(account, holdings, rows, securities, start, end, quotes, session
                 if qty:
                     close, _, crypto = quotes[sid]
                     asof = day if crypto else sessions[day]
-                    if asof not in close:
-                        raise Review("Missing required closing price")
-                    lines[sid] = (qty, close[asof], asof)
+                    price = close.get(asof)
+                    if price is None:
+                        symbol = securities[sid].get("ticker_symbol") or "unknown symbol"
+                        if (crypto or symbol == "unknown symbol" or not close
+                                or not min(close) < asof < max(close) or quotes[sid][1]
+                                or securities[sid]["type"] not in ("equity", "etf")):
+                            raise Review(f"Missing required closing price for {symbol} on {asof}")
+                        key = f"{symbol} on {asof}"
+                        if key not in history.hourly:
+                            history.hourly[key] = hourly_estimate(symbol, asof)
+                        price = history.hourly[key]
+                    lines[sid] = (qty, price, asof)
             total = cash + sum(q * p for q, p, _ in lines.values())
             history[day] = (total, cash, flow, lines)
         for _, sid, change, amount in events[day]:
@@ -157,20 +227,28 @@ def reconstruct(account, holdings, rows, securities, start, end, quotes, session
             if ratio:
                 positions[sid] /= ratio
         day -= DAY
-    if cash < Decimal("-0.01") or any(q < 0 for q in positions.values()):
+    if any(q < 0 for q in positions.values()):
+        raise Review("Invalid inferred opening quantity")
+    if cash < Decimal("-0.01"):
+        if all(kind == K.SELL and securities[sid]["type"] == "cryptocurrency"
+               for group in events.values() for kind, sid, _, _ in group):
+            raise CurrentOnly(f"Crypto sales imply a USD {-cash:.2f} opening cash shortfall. Check transfers")
         raise Review("Invalid inferred opening balance")
+    validate_forward(cash, positions, events, quotes, history, end, current)
     return history
 
 
-def collect(token, end):
+def collect(token, end, excluded=()):
     start = end - relativedelta(years=2)
     stamp = plaid.investments_last_updated_at(token)
     payload = plaid.fetch_holdings(token)
     accounts = {a["account_id"]: a for a in payload["accounts"] if a["type"] == "investment"}
+    for key in excluded:
+        accounts.pop(key, None)
     if not accounts:
         raise Review("Waiting for investment accounts")
     rows, securities, covered = plaid.fetch_investment_transactions(token, start, end, list(accounts))
-    if not accounts.keys() <= covered or any(r["account_id"] not in accounts for r in rows):
+    if any(r["account_id"] not in accounts for r in rows):
         raise Review("Incomplete account coverage")
     if not stamp or stamp != plaid.investments_last_updated_at(token):
         raise Review("Waiting for a stable Plaid refresh")
@@ -185,5 +263,13 @@ def collect(token, end):
     for key, account in accounts.items():
         holdings = [h for h in payload["holdings"] if h["account_id"] == key]
         activity = [r for r in rows if r["account_id"] == key]
-        results[key] = reconstruct(account, holdings, activity, securities, start, end, quotes, sessions)
+        try:
+            if key not in covered:
+                raise Review("Incomplete account coverage")
+            results[key] = reconstruct(account, holdings, activity, securities, start, end, quotes, sessions)
+        except Review as exc:
+            results[key] = exc
+        except Exception as exc:
+            report("history", "Account unavailable", error=exc)
+            results[key] = Review("Account data unavailable")
     return accounts, rows, securities, results, sessions

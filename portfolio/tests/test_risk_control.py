@@ -24,7 +24,7 @@ class RiskControlTests(TestCase):
         response = self.client.get(self.url)
         self.assertContains(response, 'popovertarget="account-menu"')
         self.assertContains(response, 'popover="auto"')
-        self.assertContains(response, f'href="{self.url}"')
+        self.assertContains(self.client.get(reverse("account_settings")), f'href="{self.url}"')
         self.assertContains(response, f'action="{reverse("account_logout")}"')
         self.assertContains(response, 'type="number"', count=5)
         self.assertFalse(RiskSettings.objects.exists())

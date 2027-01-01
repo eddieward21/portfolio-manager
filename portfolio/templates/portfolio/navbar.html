@@ -1,19 +1,28 @@
 {% load static %}
 <header class="site-header">
-    <a class="brand" href="{% url 'dashboard' %}">Portfolio</a>
-    <nav aria-label="Pages">
-        <a href="{% url 'dashboard' %}"{% if active == 'dashboard' %} aria-current="page"{% endif %}>Overview</a>
-        <a href="{% url 'equity' %}"{% if active == 'equity' %} aria-current="page"{% endif %}>Equity</a>
-        <a href="{% url 'bonds' %}"{% if active == 'bonds' %} aria-current="page"{% endif %}>Fixed Income</a>
-        <a href="{% url 'fx' %}"{% if active == 'fx' %} aria-current="page"{% endif %}>FX</a>
-        <details class="derivatives-menu">
-            <summary>Derivatives</summary>
-            <div>
-                <a href="{% url 'options' %}"{% if active == 'options' %} aria-current="page"{% endif %}>Options</a>
-                <a href="{% url 'futures' %}"{% if active == 'futures' %} aria-current="page"{% endif %}>Futures</a>
-            </div>
-        </details>
-    </nav>
+    <button type="button" class="menu-button" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="sidebar">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 5h18M3 12h18M3 19h18"/>
+        </svg>
+    </button>
+    <a class="brand" href="{% url 'dashboard' %}">{% include "account/portfolio_icon.html" %}QuantForge</a>
+    <dialog id="sidebar" aria-label="Navigation">
+        <form method="dialog">
+            <strong class="brand">{% include "account/portfolio_icon.html" %}QuantForge</strong>
+            <button aria-label="Close navigation" autofocus>×</button>
+        </form>
+        <nav aria-label="Pages">
+            <a href="{% url 'dashboard' %}"{% if active == 'dashboard' %} aria-current="page"{% endif %}>Overview</a>
+            <a href="{% url 'equity' %}"{% if active == 'equity' %} aria-current="page"{% endif %}>Equity</a>
+            <a href="{% url 'bonds' %}"{% if active == 'bonds' %} aria-current="page"{% endif %}>Fixed Income</a>
+            <a href="{% url 'fx' %}"{% if active == 'fx' %} aria-current="page"{% endif %}>FX</a>
+            <small>Derivatives</small>
+            <a href="{% url 'options' %}"{% if active == 'options' %} aria-current="page"{% endif %}>Options</a>
+            <a href="{% url 'futures' %}"{% if active == 'futures' %} aria-current="page"{% endif %}>Futures</a>
+            <small>Workspace</small>
+            <a href="{% url 'account_settings' %}"{% if active == 'settings' %} aria-current="page"{% endif %}>Settings</a>
+        </nav>
+    </dialog>
     {% include "portfolio/account_menu.html" %}
 </header>
-<script src="{% static 'portfolio/navbar.js' %}" defer></script>
+<script src="{% static 'portfolio/navbar.js' %}?v=forge-1" defer></script>

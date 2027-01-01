@@ -79,6 +79,7 @@
     horizon.addEventListener("change", updateModel);
 
     function draw() {
+        const palette = getComputedStyle(document.documentElement);
         const { width, height } = canvas.getBoundingClientRect();
         if (!width || !height) return;
         const density = window.devicePixelRatio || 1;
@@ -100,12 +101,12 @@
         const y = (rate) => bottom - ((rate - low) / (high - low)) * (bottom - top);
 
         context.font = "12px system-ui";
-        context.fillStyle = "#58675f";
+        context.fillStyle = palette.getPropertyValue("--muted");
         context.textAlign = "right";
         context.textBaseline = "middle";
         for (let step = 0; step <= 4; step++) {
             const rate = low + (step / 4) * (high - low);
-            context.strokeStyle = "#d6ddd7";
+            context.strokeStyle = palette.getPropertyValue("--line");
             context.beginPath();
             context.moveTo(left, y(rate));
             context.lineTo(right, y(rate));
@@ -141,9 +142,10 @@
             }
         }
 
-        drawSeries(points, "#145443");
-        drawSeries(modelPoints, "#315ca8");
+        drawSeries(points, palette.getPropertyValue("--green"));
+        drawSeries(modelPoints, palette.getPropertyValue("--comparison"));
     }
 
+    document.addEventListener("themechange", draw);
     new ResizeObserver(draw).observe(canvas);
 })();

@@ -38,7 +38,7 @@ from django.urls import reverse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from portfolio import research_closes
 from portfolio.integrations.bond_snapshots import gateway_status, read_snapshot
@@ -203,6 +203,70 @@ class RiskSettingsForm(forms.ModelForm):
 
 
 @login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
+def account_settings(request):
+    links = request.user.broker_connections.filter(
+        provider=BrokerConnection.Provider.PLAID
+    )
+    if request.method == "GET":
+        return render(request, "portfolio/settings.html", {"links": links.prefetch_related("accounts")})
+    action = request.POST.get("confirm")
+    target = request.POST.get("account", "all" if action == "disconnect" else "")
+    if action not in ("disconnect", "delete") or (target != "all" and not target.isdecimal()):
+        return JsonResponse({"error": "Confirm an account action first."}, status=400)
+    if target != "all":
+        links = links.filter(pk=get_object_or_404(BrokerageAccount, pk=target, connection__in=links).connection_id)
+
+    failed = False
+    for pk in links.values_list("pk", flat=True):
+        with transaction.atomic():
+            link = links.select_for_update().filter(pk=pk).first()
+            if not link:
+                continue
+            accounts = link.accounts.all() if target == "all" else link.accounts.filter(pk=target)
+            remaining = link.accounts.filter(is_active=True).exclude(pk__in=accounts)
+            if not remaining.exists() and link.status != "disabled":
+                try:
+                    plaid.remove_item(link.encrypted_access_token)
+                except plaid.PlaidError:
+                    failed = True
+                    continue
+                link.status = "disabled"
+                link.encrypted_access_token = link.credential_ref = ""
+                link.save()
+                HistoryJob.objects.filter(connection=link).update(due=None, lease=None, state="disabled")
+            accounts.update(is_active=False)
+            if action == "delete":
+                trades = InvestmentTransaction.objects.filter(account__in=accounts)
+                trades.update(cancels_transaction=None)
+                trades.delete()
+                AccountValuation.objects.filter(account__in=accounts).delete()
+                # Keep the provider ID while siblings sync so discovery skips this account.
+                accounts.update(name="", mask="", data_deleted=True)
+            job = HistoryJob.objects.select_for_update().filter(connection=link).first()
+            if job and target != "all":
+                job.report.pop(str(int(target)), None)
+                if job.due:
+                    job.lease = None
+                    job.due = timezone.now()
+                    job.state = "queued"
+                    job.message = "Waiting for history worker"
+                job.save()
+            if link.status == "disabled":
+                link.accounts.filter(data_deleted=True).delete()
+                if not link.accounts.exists():
+                    link.delete()
+    if failed:
+        messages.error(request, "Some connections could not be disconnected. Please retry.")
+    elif action == "delete":
+        messages.success(request, "Selected portfolio data deleted.")
+    else:
+        messages.success(request, "Selected accounts are disconnected.")
+    return redirect("account_settings")
+
+
+@login_required
 def risk_control(request):
     if request.method == "POST" and (request.POST.get("mode", "live") == "paper") != is_paper(request):
         return redirect("risk_control")
@@ -223,7 +287,8 @@ def dashboard(request):
             owner=request.user,
             provider=provider(request),
         )
-        .select_related("historyjob").prefetch_related("accounts")
+        .exclude(status=BrokerConnection.Status.DISABLED)
+        .prefetch_related("accounts")
         .order_by("institution_name")
     )
     account_options = {
@@ -323,7 +388,6 @@ def dashboard(request):
         request,
         "portfolio/dashboard.html",
         {
-            "broker_connections": connections,
             "paper_id": paper_id,
             "paper": paper_summary(latest_valuations.get()) if paper_id and latest_equity else None,
             "request_id": uuid4() if paper_id else None,
@@ -786,6 +850,7 @@ def plaid_exchange(request):
 
         HistoryJob.objects.get_or_create(connection=connection, defaults={"due": timezone.now()})
 
+    import_url = reverse("brokerage_import", args=[connection.pk])
     # Save the Item before fetching accounts so a follow-up sync can retry
     # if Plaid is temporarily unavailable after the token exchange.
     try:
@@ -798,7 +863,7 @@ def plaid_exchange(request):
         )
     except plaid.PlaidError:
         return JsonResponse(
-            {"status": "linked", "accounts_pending": True},
+            {"status": "linked", "accounts_pending": True, "import_url": import_url},
             status=202,
         )
 
@@ -811,7 +876,7 @@ def plaid_exchange(request):
                 continue
 
             balances = account.get("balances") or {}
-            BrokerageAccount.objects.update_or_create(
+            BrokerageAccount.objects.get_or_create(
                 connection=connection,
                 provider_account_id=account["account_id"],
                 defaults={
@@ -822,7 +887,7 @@ def plaid_exchange(request):
                 },
             )
 
-    return JsonResponse({"status": "linked"})
+    return JsonResponse({"status": "linked", "import_url": import_url})
 
 
 @login_required
@@ -835,12 +900,36 @@ def rebuild_history(request, pk):
     )
     job, _ = HistoryJob.objects.get_or_create(connection=connection)
     if job.due is None:
+        job.report = {}
         job.state = "queued"
         job.message = "Waiting for history worker"
         job.due = timezone.now()
         job.attempts = 0
         job.save()
-    return redirect(reverse("dashboard", fragment="connections"))
+    return redirect("brokerage_import", pk=connection.pk)
+
+
+@login_required
+@require_GET
+@never_cache
+def brokerage_import(request, pk):
+    connection = get_object_or_404(
+        request.user.broker_connections.select_related("historyjob"),
+        pk=pk, provider=BrokerConnection.Provider.PLAID, status=BrokerConnection.Status.ACTIVE,
+    )
+    job = getattr(connection, "historyjob", None)
+    results = job.report if job else {}
+    accounts = []
+    for account in connection.accounts.filter(is_active=True):
+        result = results.get(str(account.pk))
+        if isinstance(result, str):
+            result = {"legacy": result}
+        accounts.append((account, result))
+    return render(request, "portfolio/brokerage_import.html", {
+        "connection": connection, "job": job, "accounts": accounts,
+        "published": sum(bool(r and (r.get("legacy") or r.get("state") == "estimated"))
+                         for _, r in accounts),
+    })
 
 
 @login_required
@@ -848,4 +937,9 @@ def rebuild_history(request, pk):
 @never_cache
 def history_status(request, pk):
     job = get_object_or_404(HistoryJob, connection_id=pk, connection__owner=request.user)
-    return JsonResponse({"message": job.message, "pending": job.due is not None})
+    return JsonResponse({
+        "message": job.message, "pending": job.due is not None,
+        "state": job.state, "attempts": job.attempts,
+        "retry_at": job.due if job.state == "waiting" else None,
+        "accounts": job.report,
+    })

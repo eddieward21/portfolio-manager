@@ -60,6 +60,7 @@ class BrokerageAccount(models.Model):
     mask = models.CharField(max_length=8, blank=True)
     currency = models.CharField(max_length=3, default="USD")
     is_active = models.BooleanField(default=True)
+    data_deleted = models.BooleanField(default=False)
 
     class Meta:
         constraints = [

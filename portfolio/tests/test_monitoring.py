@@ -30,7 +30,7 @@ class MonitoringTests(TestCase):
         page = self.client.get(self.url)
         self.assertContains(page, "operator broker")
         self.assertNotContains(page, "other broker")
-        self.assertContains(page, 'id="monitor-link"')
+        self.assertContains(self.client.get(reverse("account_settings")), 'id="monitor-link"')
         self.assertContains(page, "SPX index")
         self.assertNotContains(page, "Telemetry")
         self.assertIn("no-store", page["Cache-Control"])

@@ -131,7 +131,7 @@
     </div>{% endif %}
 </dl>
 {% if simulation %}<section class="panel var-budget">
-    <a href="{% url 'risk_control' %}">One-day VaR limit · 95%</a>
+    <span>One-day VaR limit · 95%</span>
     {% if budget %}
         <strong class="budget-{{ budget.status }}">{{ budget.status }}</strong>
         <p>Modeled loss ${{ budget.loss|floatformat:"2g" }} · Budget ${{ budget.budget|floatformat:"2g" }}

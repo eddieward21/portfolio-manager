@@ -1,0 +1,57 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Settings · QuantForge</title>
+    {% include "account/theme.html" %}
+    <link rel="stylesheet" href="{% static 'portfolio/dashboard.css' %}?v=forge-1">
+</head>
+<body>
+    {% include "portfolio/navbar.html" with active="settings" %}
+    <main class="dashboard risk-control">
+        <h1>Settings</h1>
+        {% for message in messages %}
+            <p class="panel {% if message.tags == 'error' %}loss{% else %}gain{% endif %}" role="status">{{ message }}</p>
+        {% endfor %}
+        <section class="panel">
+            <h2>Workspace</h2>
+            <a class="account-action" href="{% url 'risk_control' %}">Risk Control Center →</a>
+            {% if request.user.is_staff %}
+                <a class="account-action" id="monitor-link" href="{% url 'monitoring' %}">Monitoring <b class="loss"></b> →</a>
+                <script src="{% static 'portfolio/monitoring.js' %}?v=settings" defer></script>
+            {% endif %}
+        </section>
+        <section class="panel">
+            <h2>Brokerage connections</h2>
+            <p class="muted">Disconnect all accounts stops syncing and keeps history. Delete removes the selected account’s imported holdings, balances and transactions. Paper accounts are unaffected.</p>
+            {% for link in links %}
+                <h3>{{ link.institution_name }}</h3>
+                {% if link.status == "active" %}
+                    <a href="{% url 'brokerage_import' link.pk %}">Import status →</a>
+                {% endif %}
+                {% for account in link.accounts.all %}
+                    {% if not account.data_deleted %}
+                        <form method="post" class="section-heading">
+                            {% csrf_token %}
+                            <input type="hidden" name="account" value="{{ account.pk }}">
+                            <strong>{{ account.name }} ••{{ account.mask }}</strong>
+                            {% if not account.is_active %}Disconnected{% endif %}
+                            <button name="confirm" value="delete" class="loss" onclick="return window.confirm('Permanently delete this account’s imported data and stop syncing?')">Delete</button>
+                        </form>
+                    {% endif %}
+                {% endfor %}
+            {% empty %}<p>No linked accounts.</p>{% endfor %}
+            {% if links %}
+                <form method="post" class="section-heading">
+                    {% csrf_token %}
+                    <input type="hidden" name="account" value="all">
+                    <button name="confirm" value="disconnect" onclick="return window.confirm('Disconnect all Plaid accounts and keep history?')">Disconnect all accounts</button>
+                    <button name="confirm" value="delete" class="loss" onclick="return window.confirm('Permanently delete ALL imported Plaid accounts and history, including disconnected accounts?')">Delete all accounts</button>
+                </form>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>

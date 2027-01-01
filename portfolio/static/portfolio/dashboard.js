@@ -305,6 +305,7 @@ function comparisonSeries(snapshots, baseline, startDate, endDate) {
 }
 
 function drawChart() {
+    const palette = getComputedStyle(document.documentElement);
     const currency = currencyInput?.value;
     const snapshots = equityPoints.filter(({ date, equity }) =>
         (!startInput.value || date >= startInput.value) &&
@@ -418,8 +419,8 @@ function drawChart() {
         : left + ((time - axisStart) / (axisEnd - axisStart)) * (right - left);
     const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
 
-    context.fillStyle = "#5c6962";
-    context.strokeStyle = "#d9dfd8";
+    context.fillStyle = palette.getPropertyValue("--muted");
+    context.strokeStyle = palette.getPropertyValue("--line");
     for (let index = 0; index <= 4; index += 1) {
         const tick = min + (max - min) * index / 4;
         context.beginPath();
@@ -429,7 +430,7 @@ function drawChart() {
         context.fillText(tickFormat.format(tick), 0, y(tick));
     }
 
-    context.strokeStyle = "#145440";
+    context.strokeStyle = palette.getPropertyValue("--green");
     context.lineWidth = 2;
     context.beginPath();
     points.forEach((point, index) => {
@@ -445,7 +446,7 @@ function drawChart() {
 
     if (benchmarkPoints.length) {
         context.beginPath();
-        context.strokeStyle = "#3667a6";
+        context.strokeStyle = palette.getPropertyValue("--comparison");
         benchmarkPoints.forEach(({ time, value }, index) => {
             const pointX = x(time);
             const pointY = y(value);
@@ -455,14 +456,14 @@ function drawChart() {
         context.stroke();
     }
 
-    context.fillStyle = "#145440";
+    context.fillStyle = palette.getPropertyValue("--green");
     for (const point of points) {
         context.beginPath();
         context.arc(x(point.time), y(point.value), 3, 0, Math.PI * 2);
         context.fill();
     }
 
-    context.fillStyle = "#5c6962";
+    context.fillStyle = palette.getPropertyValue("--muted");
     context.fillText(axisStartDate, left, bottom + 16);
     if (axisStartDate !== axisEndDate) {
         context.textAlign = "right";
@@ -568,7 +569,7 @@ async function refreshPaperPanels() {
     }
     for (const selector of ["#connections", ".allocation", "#trades", "#holdings"]) {
         const panel = document.querySelector(selector);
-        if (panel.contains(document.activeElement)) continue;
+        if (!panel || panel.contains(document.activeElement)) continue;
         const replacement = page.querySelector(selector);
         if (panel.isEqualNode(replacement)) continue;
         panel.replaceWith(replacement);
@@ -694,10 +695,10 @@ if (plaidForm) {
                 async onSuccess(publicToken) {
                     status.textContent = "Saving your brokerage connection…";
                     try {
-                        await postToDjango(plaidForm.dataset.exchangeUrl, {
+                        const linked = await postToDjango(plaidForm.dataset.exchangeUrl, {
                             public_token: publicToken,
                         });
-                        window.location.reload();
+                        window.location.assign(linked.import_url || window.location.href);
                     } catch (error) {
                         status.textContent = error.message;
                         button.disabled = false;
@@ -719,6 +720,7 @@ if (plaidForm) {
     });
 }
 
+document.addEventListener("themechange", drawChart);
 new ResizeObserver(drawChart).observe(chart);
 drawChart();
 function setupSectorCharts() {

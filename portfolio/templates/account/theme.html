@@ -1,0 +1,11 @@
+{% load static %}
+<script>
+    // Apply the saved palette before the first paint.
+    document.documentElement.dataset.theme = "dark";
+    try {
+        if (localStorage.getItem("quantforge-theme") === "light") {
+            document.documentElement.dataset.theme = "light";
+        }
+    } catch {}
+</script>
+<link rel="stylesheet" href="{% static 'portfolio/theme.css' %}">
