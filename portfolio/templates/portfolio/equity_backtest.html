@@ -1,10 +1,10 @@
 {% load static %}
 <link rel="stylesheet" href="{% static 'portfolio/equity_backtest.css' %}">
-<section id="equity-backtest" data-user="{{ user.pk }}">
+<section id="equity-backtest" data-start="{% url 'backtest_start' %}" data-returns="{% url 'backtest_returns' %}" data-end="{{ last_month }}" data-user="{{ user.pk }}">
     <div class="row title">
         <div>
             <h2>Equity backtesting</h2>
-            <p class="muted">Research stocks with synthetic monthly returns. No live prices or orders.</p>
+            <p class="muted">Adjusted historical returns · USD. No live prices or orders.</p>
         </div>
         <div class="pair">
             <button id="library">Saved results <span class="count" id="total"></span></button>
@@ -17,7 +17,9 @@
     {% if not stocks %}
         <p><a href="{% url 'equity' %}#research">Add stocks in Research</a> to build your universe.</p>
     {% endif %}
+    {{ sources|json_script:"backtest-sources" }}
     {{ stocks|json_script:"research-symbols" }}
     <noscript>Enable JavaScript to build and run a backtest.</noscript>
 </section>
+<script defer src="{% static 'portfolio/backtest_risk.js' %}"></script>
 <script defer src="{% static 'portfolio/equity_backtest.js' %}"></script>

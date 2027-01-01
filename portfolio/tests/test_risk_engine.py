@@ -101,6 +101,24 @@ class CalibrationTests(TestCase):
                               source_symbol=ticker) for j, d in enumerate(days)
             ])
 
+    def test_backtest_sources(self):
+        from portfolio.backtest_sources import portfolio_sources
+
+        from portfolio.market_calendar import NEW_YORK
+
+        AccountValuation.objects.update(valuation_date=timezone.localdate(timezone=NEW_YORK))
+        current, paper, history = portfolio_sources(self.user)
+        self.assertEqual(current[0]["capital"], 400)
+        self.assertEqual(history[0]["capital"], 100)
+        self.assertEqual(current[0]["weights"], {"AAA": 50, "CWS": 25, "TLT": 25})
+        self.assertEqual(len(history), 4)
+        self.assertFalse(paper)
+        AccountValuation.objects.update(valuation_date=date(2000, 1, 1))
+        self.assertFalse(portfolio_sources(self.user)[0])
+        BrokerConnection.objects.filter(owner=self.user).update(provider="paper")
+        self.assertEqual(portfolio_sources(self.user)[1][0]["capital"], 100)
+        self.assertEqual(portfolio_sources(self.other), [[], [], []])
+
     def test_weights_coverage_and_scope(self):
         r = calibrate_portfolio(self.user, 126)
         json.dumps(r, allow_nan=False)
@@ -131,9 +149,9 @@ class CalibrationTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 302)
         self.client.force_login(self.user)
         self.assertContains(self.client.get(reverse("equity")), url)
-        self.assertContains(self.client.get(url), "Insufficient factor history")
+        self.assertContains(self.client.get(url, {"model":"ff5", "days":252}), "Insufficient factor history")
         self.assertEqual(self.client.get(url, {"days": "0"}).status_code, 404)
-        response = self.client.get(url, {"days": "126"})
+        response = self.client.get(url, {"model": "ff5", "days": "126"})
         self.assertContains(response, "Choose a risk model")
         self.assertContains(response, "Fama–French 5", count=1)
         self.assertContains(response, "Fama–French 6", count=1)
@@ -150,14 +168,49 @@ class CalibrationTests(TestCase):
             ("covariance", "covariance", "squared percentage points"),
             ("covariance", "correlation", "1.00"),
         ]:
-            response = self.client.get(url, {"days": "126", "view": tab, "mode": mode})
+            response = self.client.get(url, {"model": "ff5", "days": "126", "view": tab, "mode": mode})
             self.assertNotContains(response, "Choose a risk model")
             self.assertContains(response, expected)
             self.assertContains(response, "Mkt−RF")
         self.client.force_login(self.other)
-        response = self.client.get(url, {"days": "126"})
+        response = self.client.get(url, {"model": "ff5", "days": "126"})
         self.assertContains(response, "Calibration unavailable")
         self.assertNotContains(response, "AAA")
+
+    def risk_step(self, view, model="ff5", days=126, **kwargs):
+        choices = {"loadings": {"mode": "raw"}, "var": {"confidence": 95},
+                   "covariance": {"mode": "scree" if model == "pca" else "covariance"}}
+        return self.client.get("/equity/risk/", dict(view=view, model=model, days=days, **kwargs)
+                               | choices.get(view, {}))
+
+    def test_defaults_without_shortcuts(self):
+        self.client.force_login(self.user)
+        url = "/equity/risk/"
+        self.assertNotContains(self.client.get(url), "Next ·")
+        page = self.client.get(url, {"model": "pca"})
+        self.assertEqual((page.context["days"], page.context["target"]), ("252", "90"))
+        params = dict(model="pca", days=126)
+        self.assertContains(self.client.get(url, params), "Next · Risk Exposures")
+        self.assertRedirects(self.risk_step("stress", model="pca"), url, fetch_redirect_response=False)
+        for view, mode in [("loadings", "raw"), ("covariance", "scree")]:
+            page = self.client.get(url, params | {"view": view})
+            self.assertEqual(page.context["mode"], mode)
+            self.assertNotIn("simulation", page.context)
+        self.risk_step("overview")
+        self.risk_step("loadings")
+        page = self.client.get(url, dict(view="covariance", model="ff5", days=126))
+        self.assertEqual(page.context["mode"], "covariance")
+        page = self.client.get(url, dict(view="var", model="ff5", days=126))
+        self.assertEqual(page.context["confidence"], "95")
+        self.assertNotIn("simulation", page.context)
+        self.assertRedirects(self.risk_step("stress"), url, fetch_redirect_response=False)
+        self.risk_step("var")
+        self.assertNotContains(self.risk_step("stress"), 'value="-3"')
+        self.assertRedirects(self.risk_step("stress", model="capm"), url, fetch_redirect_response=False)
+
+    def start_risk(self):
+        for view in ("overview", "loadings", "covariance"):
+            self.risk_step(view)
 
     def test_pca_workflow_without_external_factors(self):
         FactorReturn.objects.all().delete()
@@ -168,7 +221,7 @@ class CalibrationTests(TestCase):
         for view, expected in [("overview", "Asset variance captured"), ("loadings", "Principal component exposures"),
                                ("covariance", "Asset variance by component"), ("var", "historical component move"),
                                ("stress", "data-sigma")]:
-            response = self.client.get(url, params | {"view": view})
+            response = self.risk_step(view, **params)
             self.assertContains(response, expected)
             self.assertContains(response, "target=95")
             self.assertEqual(response.context["coverage"], "100.0%")
@@ -186,7 +239,7 @@ class CalibrationTests(TestCase):
     def test_capm_views(self):
         self.client.force_login(self.user)
         for view in ("overview", "loadings", "covariance", "var", "stress"):
-            response = self.client.get("/equity/risk/", dict(model="capm", days=126, view=view))
+            response = self.risk_step(view, model="capm")
             self.assertContains(response, "model=capm")
             self.assertEqual(list(response.context["model"]["loadings"]), ["market_excess"])
             self.assertEqual(response.context["coverage"], "75.0%")
@@ -204,7 +257,7 @@ class CalibrationTests(TestCase):
             row.momentum = rng.normal(0, .01)
         FactorReturn.objects.bulk_update(factors, ["momentum"])
         for view in ("overview", "loadings", "covariance", "var", "stress"):
-            response = self.client.get(url, params | {"view": view})
+            response = self.risk_step(view, **params)
             self.assertIn("momentum", response.context["model"]["loadings"])
             self.assertContains(response, "model=ff6")
         self.assertContains(response, 'type="range"', count=6)
@@ -219,7 +272,7 @@ class CalibrationTests(TestCase):
             row.save()
         self.assertEqual(calibrate_portfolio(self.user, 126, ff6=True)["coverage"], .75)
         for view in ("overview", "loadings", "covariance", "var", "stress"):
-            response = self.client.get("/equity/risk/", params | {"view": view})
+            response = self.risk_step(view, **params)
             self.assertContains(response, "model=ff6_japan")
             self.assertIn("jp_market_excess", response.context["model"]["loadings"])
             self.assertEqual(response.context["coverage"], "100.0%")
@@ -235,7 +288,7 @@ class CalibrationTests(TestCase):
             row.momentum, row.manufacturing, row.business_equipment, row.energy = rng.normal(0, .01, 4)
             row.save()
         for view in ("overview", "loadings", "covariance", "var", "stress"):
-            response = self.client.get("/equity/risk/", params | {"view": view})
+            response = self.risk_step(view, **params)
             self.assertEqual(len(response.context["model"]["loadings"]), 9)
             self.assertContains(response, "model=ff6_industries")
         self.assertContains(response, 'type="range"', count=9)
@@ -254,7 +307,7 @@ class CalibrationTests(TestCase):
         self.assertEqual((data["coverage"], data["observations"]), (1, 125))
         self.assertEqual(len(data["factor_covariance"]), 10)
         for view in ("overview", "loadings", "covariance", "var", "stress"):
-            response = self.client.get("/equity/risk/", dict(model="ff6_rates", days=126, view=view))
+            response = self.risk_step(view, model="ff6_rates")
             self.assertContains(response, "model=ff6_rates")
             self.assertContains(response, "125 of 126 sessions")
         self.assertContains(response, "data-bps", count=4)
@@ -285,7 +338,7 @@ class CalibrationTests(TestCase):
         self.assertAlmostEqual(simulate_var(base, 95, 1)["loss"], simulate_var(result, 95, 1)["loss"])
         self.assertEqual(result["asset_covariance"][-1], [0, 0, 0])
         for view in ("overview", "loadings", "covariance", "var", "stress"):
-            response = self.client.get("/equity/risk/", dict(model="ff6_cash", days=126, view=view))
+            response = self.risk_step(view, model="ff6_cash")
             self.assertContains(response, "model=ff6_cash")
             self.assertContains(response, "80.0%")
 
@@ -301,7 +354,8 @@ class CalibrationTests(TestCase):
 
     def test_var_tab(self):
         self.client.force_login(self.user)
-        params = dict(days=126, view="var", confidence=99, run=2)
+        self.start_risk()
+        params = dict(model="ff5", days=126, view="var", confidence=99, run=2)
         response = self.client.get("/equity/risk/", params)
         self.assertContains(response, "Expected shortfall")
         self.assertContains(response, "One-day VaR · 99%")
@@ -313,7 +367,9 @@ class CalibrationTests(TestCase):
 
     def test_stress_view(self):
         self.client.force_login(self.user)
-        params = dict(days=126, view="stress")
+        self.start_risk()
+        self.risk_step("var")
+        params = dict(model="ff5", days=126, view="stress")
         response = self.client.get("/equity/risk/", params)
         self.assertContains(response, 'type="range"', count=5)
         self.assertContains(response, "equity_stress.js")
@@ -325,7 +381,7 @@ class CalibrationTests(TestCase):
             impact = sum(p["value"] * p["beta"][i] for p in positions)
             self.assertAlmostEqual(impact, 300 * model["loadings"][key])
         self.client.force_login(self.other)
-        self.assertNotContains(self.client.get("/equity/risk/", params), "stress-positions")
+        self.assertRedirects(self.client.get("/equity/risk/", params), "/equity/risk/")
 
     def test_var_budget_boundaries(self):
         from portfolio.risk_engine import var_budget
@@ -340,7 +396,8 @@ class CalibrationTests(TestCase):
         from portfolio.models import RiskSettings
         self.client.force_login(self.user)
         RiskSettings.objects.create(owner=self.other, var_limit=1)
-        url = "/equity/risk/?days=126&view=var"
+        self.start_risk()
+        url = "/equity/risk/?model=ff5&days=126&view=var&confidence=95"
         self.assertContains(self.client.get(url), "No limit set")
         RiskSettings.objects.create(owner=self.user, var_limit=10)
         result = self.client.get(url).context["budget"]

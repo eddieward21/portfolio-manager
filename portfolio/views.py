@@ -421,7 +421,13 @@ def equity(request):
     if not adding and params.get("view") == "backtest":
         stocks = [{"s": c.ticker, "name": c.company_name or c.ticker,
                    "sector": c.sector or "Unclassified"} for c in companies]
-        return render(request, "portfolio/equity.html", {"backtest_page": True, "stocks": stocks})
+        from .backtest_sources import portfolio_sources
+        from .market_calendar import NEW_YORK
+        first = timezone.localdate(timezone=NEW_YORK).replace(day=1)
+        return render(request, "portfolio/equity.html", {
+            "last_month": (first - timedelta(days=1)).strftime("%Y-%m"),
+            "backtest_page": True, "stocks": stocks, "sources": portfolio_sources(request.user),
+        })
     saved = {c.ticker: c for c in companies}
     saved_symbols = list(saved)
     symbols = saved_symbols.copy()

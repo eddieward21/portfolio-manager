@@ -21,6 +21,12 @@
             input.setAttribute("aria-valuetext", percent);
             return sigma ? input.valueAsNumber : input.valueAsNumber / (bps ? 10000 : 100);
         });
+        if (!shocks.some(Boolean)) {
+            root.querySelector("#shock-total").textContent = "Move a slider to test a shock";
+            root.querySelector("#shock-value").textContent = "—";
+            rows.forEach(row => { row.cells[1].textContent = row.cells[2].textContent = "—"; });
+            return;
+        }
         let total = 0;
         positions.forEach(({value, beta}, index) => {
             const move = beta.reduce((sum, b, k) => sum + b * shocks[k], 0);

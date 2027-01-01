@@ -19,6 +19,7 @@ from django.urls import include, path
 
 from portfolio import options_views, paper_views
 from portfolio.monitoring import monitoring
+from portfolio.backtest_data import backtest_start, monthly_returns
 from portfolio.equity_risk import equity_risk
 from portfolio.views import (
     bonds,
@@ -56,6 +57,8 @@ urlpatterns = [
     path("paper/reset/", paper_views.paper_reset, name="paper_reset"),
     path("monitoring/", monitoring, name="monitoring"),
     path("risk-control/", risk_control, name="risk_control"),
+    path("equity/backtest/start/", backtest_start, name="backtest_start"),
+    path("equity/backtest/returns/", monthly_returns, name="backtest_returns"),
     path("equity/risk/", equity_risk, name="equity_risk"),
     path("equity/", equity, name="equity"),
     path("equity/market-overview/", equity_market_overview, name="equity_market_overview"),

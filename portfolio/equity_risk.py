@@ -3,7 +3,7 @@ import numpy as np
 from django.contrib.auth.decorators import login_required
 from django.core.cache import caches
 from django.http import Http404
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
@@ -53,12 +53,12 @@ def position(item, weighted):
 def equity_risk(request):
     days = request.GET.get('days', '252')
     tab = request.GET.get('view', 'overview')
-    confidence = request.GET.get('confidence', '95')
+    confidence = request.GET.get('confidence')
     run = request.GET.get('run', '1')
-    if confidence not in ('95', '99') or not run.isascii() or not run.isdigit() or len(run) > 9:
+    if confidence not in (None, '95', '99') or not run.isascii() or not run.isdigit() or len(run) > 9:
         raise Http404
-    selected = request.GET.get("model", "ff5")
-    if selected not in ("ff5", "ff6", "ff6_cash", "ff6_industries", "ff6_rates", "capm", "ff6_japan", "pca"):
+    selected = request.GET.get("model", "")
+    if selected not in ("", "ff5", "ff6", "ff6_cash", "ff6_industries", "ff6_rates", "capm", "ff6_japan", "pca"):
         raise Http404
     pca = selected == "pca"
     targets = ("80", "90", "95", "99")
@@ -84,21 +84,43 @@ def equity_risk(request):
     if days not in dict(HORIZONS) or tab not in steps:
         raise Http404
     index = steps.index(tab)
+    key = [provider(request), selected, days, target if pca else None]
+    state = request.session.get("risk_steps", {})
+    if not index:
+        request.session.pop("risk_steps", None)
+        state = {}
+    elif state.get("key") != key or index > state.get("next", 0):
+        return redirect("equity_risk")
+    mode = request.GET.get("mode") or state.get(tab)
+    if tab == "loadings":
+        mode = mode or "raw"
+    elif tab == "covariance":
+        mode = mode or ("scree" if pca else "covariance")
+    if index < 3:
+        confidence = None
+    elif tab == "stress":
+        confidence = state["confidence"]
     ctx = dict(risk_page=True, days=days, horizons=HORIZONS, tabs=TABS, view_name=tab, headers=headers,
                selected=selected, rates=rates, pca=pca, targets=targets, target=target,
                scope="modeled assets" if include_cash or rates or pca else "modeled equities",
-               confidence=confidence, run=run, next_run=(int(run) + 1) % 1000000000,
-               previous=steps[index - 1] if index else None, following=TABS[(index + 1) % len(TABS)])
+               confidence=confidence or '95', run=run, next_run=(int(run) + 1) % 1000000000,
+               index=index, previous=steps[index - 1] if index else None, following=TABS[(index + 1) % len(TABS)])
     try:
         ctx['last_sync'] = caches['market_data'].get(LAST_SYNC)
     except Exception:
         ctx['last_sync'] = None
+    def display(**extra):
+        return render(request, 'portfolio/equity.html', dict(ctx, **extra))
+
+    if not selected:
+        return display(incomplete=True)
     try:
         data = calibrate_portfolio(request.user, int(days), provider=provider(request),
                                    ff6=ff6, include_cash=include_cash, industries=industries,
                                    rates=rates, capm=capm, japan=japan, pca_target=int(target)/100 if pca else None)
     except ValueError as exc:
-        return render(request, 'portfolio/equity.html', dict(ctx, problem=str(exc)))
+        request.session.pop("risk_steps", None)
+        return display(problem=str(exc))
     model, value = data['portfolio'], data['modeled_value']
     if pca:
         shares = data['variance_shares']
@@ -109,10 +131,10 @@ def equity_risk(request):
         ctx.update(cash=f"${data['cash_value']:,.2f}", equity_coverage=percent(data['equity_coverage']),
                    cash_weight=percent(data['cash_value'] / data['portfolio_value']))
     ctx["observations"] = data["observations"]
-    ctx["simulation"] = simulate_var(data, int(confidence), int(run))
-    limit = RiskSettings.objects.filter(owner=request.user, paper=is_paper(request)).values_list("var_limit", flat=True).first()
-    ctx["budget"] = var_budget(data, limit)
-    mode = request.GET.get('mode')
+    if confidence:
+        ctx["simulation"] = simulate_var(data, int(confidence), int(run))
+        limit = RiskSettings.objects.filter(owner=request.user, paper=is_paper(request)).values_list("var_limit", flat=True).first()
+        ctx["budget"] = var_budget(data, limit)
     positions = [position(p, mode == 'weighted') for p in sorted(
         data['positions'], key=lambda p: -p['weight'])]
     ctx.update(model=model, fit=percent(model['r_squared']), capital=f"${data['portfolio_value']:,.0f}",
@@ -179,4 +201,14 @@ def equity_risk(request):
             ctx.update(matrix_title="Market excess return", description=(
                 "The market’s correlation with itself is 1." if correlation else
                 "Daily market excess return variance in squared percentage points."))
-    return render(request, 'portfolio/equity.html', ctx)
+    complete = True
+    if tab in ("loadings", "covariance"):
+        if mode not in dict(ctx["modes"]):
+            raise Http404
+        state[tab] = mode
+    elif tab == "var":
+        complete = bool(confidence)
+        if complete:
+            state["confidence"] = confidence
+    request.session["risk_steps"] = dict(state, key=key, next=index + int(complete))
+    return display(complete=complete)

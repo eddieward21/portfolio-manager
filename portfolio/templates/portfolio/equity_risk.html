@@ -1,38 +1,45 @@
 <div class="section-heading">
     <div>
         <h2>Risk management</h2>
-        <p class="muted">{% if pca %}PCA · Statistical factors{% elif selected == "ff6_japan" %}FF6 + Japan Mkt−RF{% elif rates %}FF6 + Treasury rates{% elif selected == "ff6_cash" %}FF6 + Cash · Fixed USD balances, no interest income{% elif selected == "ff6_industries" %}FF6 + 3 Industries{% else %}US equities · {{ selected|upper }}{% endif %}</p>
+        {% if selected %}<p class="muted">{% if pca %}PCA · Statistical factors{% elif selected == "ff6_japan" %}FF6 + Japan Mkt−RF{% elif rates %}FF6 + Treasury rates{% elif selected == "ff6_cash" %}FF6 + Cash · Fixed USD balances, no interest income{% elif selected == "ff6_industries" %}FF6 + 3 Industries{% else %}US equities · {{ selected|upper }}{% endif %}</p>{% endif %}
     </div>
+    {% if selected and view_name == "overview" or view_name == "var" %}
     <form class="filters" method="get">
         <input type="hidden" name="model" value="{{ selected }}">
+        {% if view_name == "overview" %}
         {% if pca %}
         <label>Asset variance target
-            <select name="target">
+            <select name="target" required>
                 {% for t in targets %}<option value="{{ t }}" {% if target == t %}selected{% endif %}>{{ t }}%</option>{% endfor %}
             </select>
         </label>
         {% endif %}
         <label>History
-            <select name="days">
+            <select name="days" required>
                 {% for value, label in horizons %}
                 <option value="{{ value }}" {% if days == value %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
         </label>
+        <button class="primary">Apply</button>
+        {% else %}
+        <input type="hidden" name="days" value="{{ days }}">
+        {% if pca %}<input type="hidden" name="target" value="{{ target }}">{% endif %}
         <label>Confidence
-            <select name="confidence">
+            <select name="confidence" required>
                 <option value="95" {% if confidence == "95" %}selected{% endif %}>95%</option>
                 <option value="99" {% if confidence == "99" %}selected{% endif %}>99%</option>
             </select>
         </label>
-        {% if pca %}<button name="view" value="{{ view_name }}">Apply</button>{% endif %}
         <input type="hidden" name="run" value="{{ next_run }}">
         <button class="primary" name="view" value="var">Run VaR simulation</button>
+        {% endif %}
     </form>
+    {% endif %}
 </div>
 <nav class="risk-tabs" aria-label="Risk management views">
     {% for key, label, caption in tabs %}
-    <a href="{% querystring view=key mode=None %}" {% if key == view_name %}aria-current="page"{% endif %}>
+    <a {% if forloop.counter0 <= index %}href="{% querystring view=key mode=None %}"{% else %}aria-disabled="true" style="opacity:.5"{% endif %} {% if key == view_name %}aria-current="page"{% endif %}>
         <span>{{ forloop.counter }}</span><div>{{ label }}<small>{{ caption }}</small></div>
     </a>
     {% endfor %}
@@ -76,11 +83,11 @@
                 <p>Find shared movements across assets using principal component analysis of daily returns.</p>
             </a>
         </div>
-        <a class="risk-next" href="{% querystring view='loadings' mode=None %}">Next · {{ following.1 }} →</a>
+        {% if complete %}<a class="risk-next" href="{% querystring view='loadings' mode=None %}">Next · {{ following.1 }} →</a>{% endif %}
     </section>
     <section class="panel">
         <h2>Portfolio coverage</h2>
-        {% if problem %}<p>Unavailable until calibration succeeds.</p>{% else %}
+        {% if incomplete %}<p>Choose a model to calculate coverage.</p>{% elif problem %}<p>Unavailable until calibration succeeds.</p>{% else %}
         <div class="ff5-summary">
             <div class="ff5-ring" style="--coverage: {{ coverage }}"><b>{{ coverage }}</b></div>
             <div>{{ modeled }} of {{ capital }}<br>{{ positions|length }} modeled positions</div>
@@ -100,10 +107,11 @@
 {% else %}
 <div class="section-heading">
     <a href="{% querystring view=previous mode=None %}">← Back</a>
-    <a class="risk-next" href="{% querystring view=following.0 mode=None %}">{% if following.0 == "overview" %}Return to model{% else %}Next · {{ following.1 }}{% endif %} →</a>
+    {% if complete %}<a class="risk-next" href="{% querystring view=following.0 mode=None %}">{% if following.0 == "overview" %}Return to model{% else %}Next · {{ following.1 }}{% endif %} →</a>{% endif %}
 </div>
 {% endif %}
-{% if problem %}
+{% if incomplete %}
+{% elif problem %}
 <section class="panel"><h2>Calibration unavailable</h2><p>{{ problem }}</p>
     <p class="muted">Check your connected accounts and historical data, or try a shorter window.</p>
 </section>
@@ -117,12 +125,12 @@
     <div><dt>Market sensitivity</dt><dd>{{ model.loadings.market_excess|floatformat:2 }}</dd><small>Weighted market loading</small></div>
     <div><dt>Variation explained</dt><dd>{{ fit }}</dd><small>{% if rates %}Portfolio R² · {{ observations }} of {{ days }} sessions{% else %}Equity R² · {{ days }} trading days{% endif %}</small></div>
     {% endif %}
-    <div><dt>One-day VaR · {{ confidence }}%</dt>
+    {% if simulation %}<div><dt>One-day VaR · {{ confidence }}%</dt>
         <dd class="var-loss">${{ simulation.loss|floatformat:"2g" }}</dd>
         <small>{{ simulation.percent|floatformat:2 }}% of {{ scope }}</small>
-    </div>
+    </div>{% endif %}
 </dl>
-<section class="panel var-budget">
+{% if simulation %}<section class="panel var-budget">
     <a href="{% url 'risk_control' %}">One-day VaR limit · 95%</a>
     {% if budget %}
         <strong class="budget-{{ budget.status }}">{{ budget.status }}</strong>
@@ -134,7 +142,7 @@
     {% else %}
         <span>No limit set</span>
     {% endif %}
-</section>
+</section>{% endif %}
 {% if rates %}<small>{{ rate_note }} Only matched daily observations enter this model.</small>{% endif %}
 <details class="scope">
     <summary>Model covers {{ coverage }} of portfolio value{% if excluded %} · {{ excluded|length }} excluded{% endif %} · {{ modeled }} USD · Holdings {{ snapshot }} · {% if pca %}Returns{% else %}Factors{% endif %} {{ start }} to {{ end }}</summary>
@@ -169,7 +177,7 @@
         <p class="muted">{% if pca %}Each σ is one daily standard deviation. {% endif %}Move one or more factors to estimate a one-day change in {{ scope }}.</p>
         {% for name, code in headers %}
         <label class="shock">{{ name }} ({{ code }}) <b></b>
-            <input type="range" {% if pca %}data-sigma min="-4" max="4" step="0.1"{% elif rates and forloop.counter > 6 %}data-bps min="-200" max="200" step="5"{% else %}min="-10" max="10" step="0.1"{% endif %} value="{% if forloop.first %}-3{% else %}0{% endif %}">
+            <input type="range" {% if pca %}data-sigma min="-4" max="4" step="0.1"{% elif rates and forloop.counter > 6 %}data-bps min="-200" max="200" step="5"{% else %}min="-10" max="10" step="0.1"{% endif %} value="0">
         </label>
         {% endfor %}
         <small>Linear estimates hold other influences constant. Excluded holdings are outside this scenario.</small>
@@ -190,6 +198,8 @@
 </div>
 {{ stress_positions|json_script:"stress-positions" }}
 <script defer src="{% static 'portfolio/equity_stress.js' %}"></script>
+{% elif view_name == "var" and not simulation %}
+<p>Review the confidence level and run the simulation to continue.</p>
 {% elif view_name == "var" %}
 <div class="risk-split">
     <section class="panel">
